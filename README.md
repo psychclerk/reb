@@ -1,0 +1,180 @@
+# reb — a Rebol-like dialect for PyLua
+
+`reb` adds a Rebol-style dialect to the PyLua interpreter (`pylua.py`) and its
+wxPython GUI library (`pylua_gui.py`):
+
+- **Blocks are data.** `[print "hi"]` is a first-class value until you `do`
+  or `reduce` it.
+- **Words, set-words, get-words, lit-words, paths, pairs.** `name: value`,
+  `:name`, `'name`, `np/mean`, `400x300`.
+- **Python interop is untouched.** `import` returns real Python modules and
+  paths reach into them: `math/sqrt 16`, `np/mean [1 2 3]`, `frame/describe`.
+- **VID-style GUI in blocks.** `view [window "Demo" button "Go" [...]]`
+  drives the existing `pylua_gui` function library.
+
+## Running
+
+```bash
+python reb.py examples/hello.reb
+python reb.py examples/numpy.reb          # needs numpy + pandas
+python reb.py examples/gui-demo.reb       # needs wxPython (pip install wxPython)
+python reb.py -e 'Rebol [] print 2 + 3'
+python -m pytest tests/                   # 26 tests, headless (GUI tests use a mock)
+```
+
+A script must start with a `Rebol [...]` dialect header; the header block is
+skipped (it can hold metadata).
+
+## Language
+
+```rebol
+Rebol [
+    Title: "tour"
+]
+
+; set-words bind; words resolve at do time
+count: 10
+name: "reb"
+
+; functions: spec block with optional type annotations and /local
+greet: func [who [string!]] [
+    return join "Hello, " who
+]
+print greet name
+
+; infix operators are left-associative with no precedence; parens group
+print (2 + 3) * 4          ; 20
+
+; blocks are data until evaluated
+code: [print "deferred"]
+append code [print "!"]
+do code
+
+; control flow
+either count > 5 [ print "big" ] [ print "small" ]
+foreach v [a b c] [ prin v ]
+repeat i 3 [ prin i ]
+n: 0  while [n < 3] [ n: n + 1 ]
+until [ n: n - 1  n = 0 ]
+
+; series
+b: copy [1 2 3]  append b 4  print length? b   ; 4
+print pick b 2                                  ; 2
+print first b                                   ; 1
+print last b                                    ; 4
+
+; reduce evaluates words at the top level; compose replaces parens
+x: 10
+probe reduce [x 20]           ; [10 20]
+probe compose [x (1 + 2)]     ; [x 3]
+
+; all / any
+probe all [1 2 3]             ; 3
+probe any [none 5]            ; 5
+```
+
+### Python interop
+
+```rebol
+math: import "math"
+print math/sqrt 16              ; 4 — paths call into Python objects
+
+np: import "numpy"
+print np/mean [1 2 3 4 5]       ; blocks pass as data
+
+pd: import "pandas"
+frame: pd/DataFrame (dict [a [1 2 3] b [4 5 6]])
+print frame/describe
+
+os: import "os"
+print os/getcwd                 ; zero-arg callables just evaluate
+```
+
+Callables with required parameters consume Rebol-style arguments from the
+stream; operators bind tighter than call arguments, so `print 1 + 2` prints
+`3`.
+
+### reb modules from PyLua
+
+The interpreter (`pylua.py`) accepts `.reb` modules:
+
+```python
+; main.pylua
+import utils.reb
+print(utils.double(21))     ; reb functions are callable from PyLua
+print(utils.greeting)
+```
+
+## GUI: the view dialect (VID)
+
+`view` walks a block and drives `pylua_gui`:
+
+```rebol
+Rebol []
+
+view [
+    window "Demo" 420x220
+    text "Temperature converter"
+    below
+    celsius: field "20"
+    across
+    button "To Fahrenheit" [
+        c: to-integer entry_get celsius
+        entry_set fahrenheit c * 9 / 5 + 32
+    ]
+    button "Quit" [ quit ]
+    below
+    fahrenheit: field "68" size 120x30
+]
+```
+
+| Word | Effect |
+|---|---|
+| `window "T" 400x300` | create the main window (optional; defaults are used) |
+| `panel` | new sub-panel with its own vertical layout |
+| `across` / `below` / `return` | layout flow (horizontal row / back to vertical) |
+| `text "..."` | label (`text "..."` after a widget sets its caption) |
+| `field "def"` / `area` / `entry` / `textarea` | input widgets |
+| `button "Go" [ ... ]` | button; the block runs on click, in the script's context |
+| `check "Label"` (+ `on`/`off`) | checkbox |
+| `radio "Label"` | radio (grouped per window) |
+| `drop data ["a" "b"]` | dropdown with items |
+| `slider 0 100` / `progress 0` | slider / progress gauge |
+| `size 200x30` `color "red"` `bg "#eee"` `tooltip "..."` | attributes on the last widget |
+| `data [...]` | set dropdown items |
+| `on-click [...]` `on-change [...]` `on-select [...]` `on-enter [...]` | event blocks |
+| `word:` before a widget | binds the widget into the script context (e.g. `name: field`) |
+| `quit` | exit the event loop |
+
+Everything inside event blocks is the full dialect **plus Python**: imported
+modules are usable directly in callbacks.
+
+## Architecture
+
+```
+reb/
+  values.py     value types: Word, SetWord, GetWord, LitWord, Path, Block,
+                Paren, Pair, NONE + form/mold; RebolFunction (callable from
+                Python, so PyLua can call reb functions)
+  lexer.py      source -> values (newline-insensitive; ; comments; ".." and
+                {..} strings; NxM pairs; a/b/c paths)
+  evaluator.py  do-semantics: words resolve to values, callables consume
+                arguments, infix ops left-associative, blocks are data;
+                Python callables invoked via signature introspection
+  natives.py    native words (control flow, series, strings, import, view...)
+  vid.py        the view dialect walker over pylua_gui
+reb.py          CLI runner
+pylua.py        PyLua interpreter (patched: `import foo.reb` support)
+pylua_gui.py    the wxPython GUI library (unchanged), used by vid.py
+```
+
+Status: experimental prototype. Not implemented (yet): refinements
+(`copy/deep`), `parse`, tags/urls/files as literal types, `bind`, contexts as
+values, error `throw`/`catch`.
+
+## Files
+
+- `reb/` — the dialect package
+- `reb.py` — CLI runner
+- `examples/` — hello, numpy/pandas interop, VID GUI demo
+- `tests/` — pytest suite (headless; VID tested against a mock gui)
