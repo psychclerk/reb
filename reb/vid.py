@@ -516,7 +516,10 @@ class _View:
                 "click": ("on_click", ("button", "checkbox", "label", "radio")),
                 "change": ("on_change", ("entry", "textarea", "slider",
                                          "richtext", "datagrid")),
-                "select": ("on_select", ("dropdown", "datagrid")),
+                "select": ("on_select", ("dropdown", "datagrid", "table")),
+                "double-click": ("on_double_click", ("table",)),
+                "dclick": ("on_double_click", ("table",)),
+                "activate": ("on_double_click", ("table",)),
                 "enter": ("on_enter", ("entry",)),
             }
             if event not in mapping:

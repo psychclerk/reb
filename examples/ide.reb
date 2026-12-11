@@ -222,13 +222,19 @@ mark-modified: func [ed val] [
 
 new-tab: func [path text] [
     name: next-untitled
+    lang: "pylua"
     if not none? path [
         name: os/path/basename (to-string path)
+        either any [name/endswith ".reb" name/endswith ".r"] [
+            lang: "reb"
+        ] [
+            lang: "pylua"
+        ]
     ]
     page: tabs_add notebook name
     psizer: layout_vertical page
     layout_set_top page psizer
-    ed: editor page text "qbasic" "pylua" "Consolas" 12
+    ed: editor page text "qbasic" lang "Consolas" 12
     editor_set_theme ed "qbasic"
     layout_add psizer ed 4 (true) 1
     editor_on_change ed (func [w val] [mark-modified w val])
@@ -830,7 +836,7 @@ on-refresh-editor: func [btn] [
 ]
 
 ; ---------- function navigator ----------
-NAV-RE: re/compile "(?i)^\s*(class|def|function|sub)\s+([A-Za-z_][A-Za-z0-9_]*)"
+NAV-RE: re/compile "(?i)^\s*([A-Za-z_][\w-]*)\s*:\s*(func\b|function\b|does\b|has\b|\[|\{)"
 
 refresh-navigator: func [] [
     table_clear nav-table
@@ -848,14 +854,21 @@ refresh-navigator: func [] [
         line-no: line-no + 1
         m: NAV-RE/match line
         if not none? m [
-            kind: (m/group 1)
-            name: (m/group 2)
-            kind-str: either kind = "class" ["class"] ["func"]
-            d: dict []
-            d/name: name
-            d/kind: kind-str
-            d/line: line-no
-            append nav-syms d
+            trimmed: trim line
+            if (first trimmed) <> ";" [
+                name: (m/group 1)
+                head: (m/group 2)
+                either any [head = "[" head = "{"] [
+                    kind-str: "block"
+                ] [
+                    kind-str: "func"
+                ]
+                d: dict []
+                d/name: name
+                d/kind: kind-str
+                d/line: line-no
+                append nav-syms d
+            ]
         ]
     ]
     flt: entry_get nav-filter

@@ -61,3 +61,9 @@ def test_ide_save_and_run_silent(ide_ctx, fake_gui, tmp_path):
 def test_ide_shell_quoting(ide_ctx, fake_gui):
     shq = ide_ctx.get("shq")
     assert shq('cd /d "C:\\my dir" && python') == '"cd /d \\"C:\\my dir\\" && python"'
+
+
+def test_ide_navigator_detects_funcs_and_blocks(ide_ctx, fake_gui):
+    visible = ide_ctx.get("nav-visible")
+    entries = {e["name"]: e["kind"] for e in visible}
+    assert entries.get("demo") == "func"

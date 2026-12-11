@@ -268,6 +268,122 @@ COMMON_MODULE_NAMES = sorted(MODULE_ATTRIBUTES.keys()) + [
 ]
 
 # =================================================================
+# Rebol (reb dialect) vocabulary
+# =================================================================
+# Syntax/control words highlighted as keywords, and the native
+# vocabulary highlighted as builtins. Kept in sync with reb/natives.py
+# and reb/vid.py of the reb interpreter.
+
+REBOL_KEYWORDS = [
+    "Rebol",
+    "func", "function", "does", "has",
+    "if", "either", "unless", "while", "until", "loop", "foreach",
+    "repeat", "forever", "for",
+    "case", "switch", "default",
+    "try", "catch", "throw", "attempt",
+    "break", "continue", "return", "exit",
+    "do", "do-events", "reduce", "compose", "also",
+    "and", "or", "not", "all", "any",
+    "true", "false", "none", "on", "off",
+    "self", "use",
+    # VID face styles (highlighted like keywords inside view blocks)
+    "view", "across", "below", "return", "at", "space",
+    "panel", "text", "field", "entry", "area", "textarea", "table",
+    "listview", "button", "check", "radio", "drop", "drop-down",
+    "dropdown", "slider", "progress", "richtext", "sheet", "datagrid",
+    "menu", "menu-item", "submenu", "separator", "statusbar",
+    "item", "columns", "data", "size", "color", "bg", "tooltip",
+]
+
+REBOL_BUILTINS = [
+    "print", "prin", "probe", "mold", "form", "to-string", "to-block",
+    "to-integer", "to-decimal", "join", "rejoin", "reform",
+    "copy", "append", "insert", "remove", "clear", "replace",
+    "find", "select", "pick", "poke", "put",
+    "first", "second", "third", "last", "next", "back", "head", "tail",
+    "length?", "empty?", "index?", "offset?",
+    "sort", "reverse", "unique", "exclude", "union", "intersect",
+    "difference",
+    "trim", "lowercase", "uppercase",
+    "load", "save", "read", "write",
+    "set", "get", "make", "dict",
+    "type?", "none?", "logic?", "integer?", "decimal?", "string?",
+    "block?", "word?", "file?", "date?", "bitset?",
+    "absolute", "add", "subtract", "multiply", "divide", "negate",
+    "power", "round", "random", "modulo", "remainder",
+    "min", "max", "sum",
+    "comment", "error?", "throw", "wait", "now",
+]
+
+REBOL_CONSTANTS = ["none", "true", "false", "on", "off"]
+
+
+def get_rebol_keywords():
+    """Space-separated string of reb dialect keywords for Scintilla."""
+    return " ".join(sorted(set(REBOL_KEYWORDS)))
+
+
+def get_rebol_builtins():
+    """Space-separated string of reb dialect builtins for Scintilla."""
+    all_b = set(REBOL_BUILTINS)
+    all_b.update(REBOL_CONSTANTS)
+    return " ".join(sorted(all_b))
+
+
+def get_rebol_highlighting_keywords():
+    """Combined keyword+builtin string for editors with one keyword slot."""
+    return get_rebol_keywords() + " " + get_rebol_builtins()
+
+
+def reb_symbols(source):
+    """User-defined reb symbols: top-level and nested set-words."""
+    names = set()
+    for m in re.finditer(r"(?m)^\s*([A-Za-z_][\w-]*):", source or ""):
+        names.add(m.group(1))
+    return sorted(names)
+
+
+def reb_completion_words(source):
+    """Completion list for a reb document: keywords, builtins, user words."""
+    words = list(REBOL_KEYWORDS)
+    words.extend(REBOL_BUILTINS)
+    words.extend(reb_symbols(source or ""))
+    seen = set()
+    out = []
+    for w in words:
+        w = str(w).strip()
+        if w and w not in seen:
+            seen.add(w)
+            out.append(w)
+    out.sort()
+    return out
+
+
+def is_rebol_source(source):
+    """True when the document looks like a reb script (Rebol [] header)."""
+    if not source:
+        return False
+    head = source.lstrip()[:64]
+    return head.startswith("Rebol") or head.startswith("rebol")
+
+
+def apply_rebol_highlighting(editor, base_keywords="", base_builtins=""):
+    """Merge reb vocabulary into a Scintilla editor's keyword sets.
+
+    Works with the built-in Python lexer used by reb_gui editors: reb
+    keywords go into keyword set 0, builtins and constants into set 1.
+    Safe to call repeatedly; returns True on success.
+    """
+    try:
+        editor.SetKeyWords(0, (base_keywords + " " + get_rebol_keywords()).strip())
+        editor.SetKeyWords(1, (base_builtins + " " + get_rebol_builtins()).strip())
+        editor.Colourise(0, -1)
+        return True
+    except Exception:
+        return False
+
+
+# =================================================================
 # Highlighting Helper (NEW)
 # =================================================================
 def get_highlighting_keywords():
@@ -855,8 +971,15 @@ class CompletionEngine:
         if getattr(ctx, "in_string", False):
             return
             
-        # Build word list
-        words = build_completion_list(ctx, self.analyzer)
+        # Build word list (reb documents use the reb vocabulary)
+        try:
+            source = self.editor.GetText()
+        except Exception:
+            source = ""
+        if is_rebol_source(source):
+            words = reb_completion_words(source)
+        else:
+            words = build_completion_list(ctx, self.analyzer)
         if not words:
             return
             
@@ -1015,6 +1138,8 @@ def get_completions(source, line, col):
     Returns:
         Sorted list of completion word strings
     """
+    if is_rebol_source(source):
+        return reb_completion_words(source)
     analyzer = DocumentAnalyzer()
     analyzer.analyze(source)
     ctx = CompletionContext.detect_from_text(source, line, col, analyzer)
