@@ -1,7 +1,9 @@
-# reb — a Rebol-like dialect for PyLua
+# reb — a standalone Rebol-like dialect for Python
 
-`reb` adds a Rebol-style dialect to the PyLua interpreter (`pylua.py`) and its
-wxPython GUI library (`pylua_gui.py`):
+`reb` is a complete, standalone Rebol-style dialect interpreter: it does not
+need pylua. It ships its own wxPython GUI library (`reb_gui.py`) and its own
+transpiler (`rebcompiler.py`); the original `pylua_*` files still work as an
+optional fallback backend:
 
 - **Blocks are data.** `[print "hi"]` is a first-class value until you `do`
   or `reduce` it.
@@ -10,7 +12,10 @@ wxPython GUI library (`pylua_gui.py`):
 - **Python interop is untouched.** `import` returns real Python modules and
   paths reach into them: `math/sqrt 16`, `np/mean [1 2 3]`, `frame/describe`.
 - **VID-style GUI in blocks.** `view [window "Demo" button "Go" [...]]`
-  drives the existing `pylua_gui` function library.
+  drives `reb_gui` (or `pylua_gui` if `reb_gui` is not importable).
+- **Rebol vocabulary.** Core words like `case`, `switch`, `find`, `select`,
+  `sort`, `foreach`, `attempt`, `throw`/`catch` and refinements like
+  `copy/deep` behave the way Rebol scripts expect.
 
 ## Running
 
@@ -21,8 +26,21 @@ python reb.py examples/todo.reb           # sqlite3 + VID todo app (wxPython)
 python reb.py examples/todo-pro.reb       # menus, child windows, status bar (wxPython)
 python reb.py examples/gui-demo.reb       # needs wxPython (pip install wxPython)
 python reb.py -e 'Rebol [] print 2 + 3'
+python rebcompiler.py script.reb          # transpile to a standalone .py
 python -m pytest tests/                   # test suite, headless (GUI tested via a mock)
 ```
+
+## rebcompiler.py
+
+```bash
+python rebcompiler.py script.reb [output.py]
+```
+
+Transpiles a reb script into a plain Python file (the same compilation
+`--jit` performs) plus a bootstrap that builds the reb runtime. The generated
+file needs only Python and the `reb` package next to rebcompiler.py — no
+pylua — and behaves exactly like `reb.py script.reb` (including running from
+the original script's folder).
 
 A script must start with a `Rebol [...]` dialect header; the header block is
 skipped (it can hold metadata).
@@ -107,7 +125,7 @@ conn/execute "INSERT INTO todos (task) VALUES (?)" (reduce [text])
 conn/commit
 ```
 
-Every public `pylua_gui` function is also reachable as a plain word
+Every public `reb_gui` function is also reachable as a plain word
 (`entry_get`, `table_rows`, `label_text`, ...) — words defined by the script
 keep precedence. In VID faces, prefer the face-path style below.
 
@@ -124,7 +142,7 @@ print(utils.greeting)
 
 ## GUI: the view dialect (VID)
 
-`view` walks a block and drives `pylua_gui`:
+`view` walks a block and drives `reb_gui`:
 
 ```rebol
 Rebol []
@@ -158,8 +176,8 @@ view [
 | `drop data ["a" "b"]` | dropdown with items |
 | `slider 0 100` / `progress 0` | slider / progress gauge |
 | `table columns ["Id" "Task"]` | list-control table (see `examples/todo.reb`) |
-| `richtext "initial"` | rich text editor (needs `pylua_richtext`) |
-| `sheet 10x5` / `datagrid` | spreadsheet grid, rows x cols (needs `pylua_sheets`) |
+| `richtext "initial"` | rich text editor (needs `reb_richtext`) |
+| `sheet 10x5` / `datagrid` | spreadsheet grid, rows x cols (needs `reb_sheets`) |
 | `size 200x30` `color "red"` `bg "#eee"` `tooltip "..."` | attributes on the last widget |
 | `data [...]` | set table rows or dropdown items |
 | `do [...]` | run a block after layout, before the event loop starts |
@@ -172,7 +190,7 @@ view [
 ### Face paths: `face/attribute` and `face/attribute: value`
 
 Every widget created by VID is registered with its kind, so face attributes
-read and write through the `pylua_gui` getters/setters with path syntax —
+read and write through the `reb_gui` getters/setters with path syntax —
 no `entry_get`/`entry_set` calls needed:
 
 ```rebol
@@ -218,7 +236,7 @@ Window and panel surfaces use the platform's default window background
 (`wx.SYS_COLOUR_WINDOW`), so apps match native windows on Windows (light in
 light mode, dark when the system uses dark mode) instead of wx's raw default.
 
-Beyond the VID words, every `pylua_gui` function is a plain word, which is
+Beyond the VID words, every `reb_gui` function is a plain word, which is
 how scripts do the full GUI lifecycle: child windows (`window "T" 360 220`,
 `window_close`, `window_show`, `window_on_close`), dialogs (`message`,
 `confirm`, `ask_input`), toolbars and status bars. Pass reb functions as
@@ -227,36 +245,39 @@ as `func []` or `func [evt]` (missing args bind `none`, extras are dropped).
 See `examples/todo-pro.reb` for menus, a child details window with
 open/close/reopen lifecycle, a status bar and a confirm dialog.
 
-`view` blocks until the window is closed (it runs `pylua_gui.mainloop()`);
+`view` blocks until the window is closed (it runs `reb_gui.mainloop()`);
 closing the window or pressing a button wired to `quit` returns control to
 the script. Use `do-events` only when you created windows manually with
 `gui/window` and want to run the event loop yourself.
 
-## Optional pylua modules
+## GUI module stack (no pylua required)
 
-Alongside `pylua_gui`, the runner picks up these optional modules when they
-are importable (drop them next to `reb.py`); every public function of each
-becomes a plain word in the dialect:
+The runtime ships its own reb-prefixed helpers and prefers them; the original
+`pylua_*` modules are used only as a fallback when a `reb_*` module is not
+importable. Every public function of the gui module becomes a plain word in
+the dialect:
 
-- `pylua_richtext` — rich text editor widget (`richtext`, `richtext_get/set_text`,
+- `reb_gui.py` — the wxPython GUI library (windows, layouts, widgets, menus,
+  dialogs, status bars). Bound as `gui` plus one word per function
+  (`entry_get`, `table_rows`, `label_text`, ...).
+- `reb_richtext.py` — rich text editor widget (`richtext`, `richtext_get/set_text`,
   `richtext_get/set_html`, `richtext_get/set_rtf`, `richtext_bold`,
   `richtext_font`, `richtext_on_change`, ...). In VID: `doc: richtext "hello"`,
   then `doc/text`, `doc/html`, `doc/rtf`; `on-change [...]` fires
   `richtext_on_change`.
-- `pylua_sheets` — spreadsheet grid (`datagrid`, `get/set_cell`,
+- `reb_sheets.py` — spreadsheet grid (`datagrid`, `get/set_cell`,
   `get/set_row_count`, `get/set_col_count`, `set_col_labels`,
   `get_selection`, `load_csv`/`save_csv`, `sort_by_col`,
   `on_cell_change`, `on_cell_select`). In VID: `g: sheet 10x5`, then `g/rows`,
   `g/cols`, `g/labels`, `g/selection`, and `g/data: [["a" "b"] ["c"]]`
   fills cells row by row; `on-change [...]` fires `on_cell_change` and
   `on-select [...]` fires `on_cell_select`.
-- `pylua_idehelper` — code completion engine for editor widgets
+- `reb_idehelper.py` — code completion engine for editor widgets
   (`attach editor`, `complete editor`, `detach editor`, `get_completions`,
   `get_symbols`).
-- `pyluacompiler` — PyLua → Python transpiler. Its builtin shims (`list`,
-  `tuple`, ...) are deliberately not bound; only the entry points are:
-  `compile_pylua_to_py source output` and `compile_to_native source`.
-  CLI form: `python pyluacompiler.py script.pylua [output.py]`.
+- `pyluacompiler` (optional) — PyLua → Python transpiler, still honoured for
+  `--jit` pre-compilation of imported `.pylua` modules; only its entry points
+  `compile_pylua_to_py` / `compile_to_native` are bound.
 
 ## JIT compilation (`--jit`)
 
@@ -301,28 +322,39 @@ reb/
   evaluator.py  do-semantics: words resolve to values, callables consume
                 arguments, infix ops left-associative, blocks are data;
                 Python callables invoked via signature introspection
-  natives.py    native words (control flow, series, strings, import, view...)
-  vid.py        the view dialect walker over pylua_gui
+  natives.py    native words (control flow, series, strings, import, view,
+                Rebol core vocabulary, refinements)
+  vid.py        the view dialect walker over reb_gui (pylua_gui fallback)
   compiler.py   --jit: compiles reb statements to Python (static subset,
                 interpreter fallback for the rest) + .jit.py cache
   jitrt.py      runtime helpers for JIT-compiled code (word access with
                 Context semantics, operators, control-flow fallbacks)
 reb.py          CLI runner
-pylua.py        PyLua interpreter (patched: `import foo.reb` support)
-pylua_gui.py    the wxPython GUI library (unchanged), used by vid.py
-pylua_richtext.py   rich text editor widget (optional; VID word `richtext`)
-pylua_sheets.py     spreadsheet grid (optional; VID words `sheet`/`datagrid`)
-pylua_idehelper.py  code completion engine (optional; `attach`, `complete`)
-pyluacompiler.py    PyLua -> Python transpiler (optional; `compile_pylua_to_py`)
+rebcompiler.py  reb -> Python transpiler (standalone .py output)
+reb_gui.py      the standalone wxPython GUI library used by vid.py
+reb_richtext.py rich text editor widget (VID word `richtext`)
+reb_sheets.py   spreadsheet grid (VID words `sheet`/`datagrid`)
+reb_idehelper.py    code completion engine (`attach`, `complete`)
+pylua.py / pylua_*.py   the original PyLua stack (optional fallback backend;
+                pyluacompiler is used by --jit for imported .pylua modules)
 ```
 
-Status: experimental prototype. Not implemented (yet): refinements
-(`copy/deep`), `parse`, tags/urls/files as literal types, `bind`, contexts as
-values, error `throw`/`catch`.
+Status: experimental prototype. Implemented Rebol vocabulary includes
+`case`, `switch`/`switch/default`, `find`, `select`, `remove`, `clear`,
+`sort`, `reverse`, `unique`, `replace`, `uppercase`/`lowercase`/`trim`,
+`absolute`, `negate`, `round`, `power`, `random`, `attempt`, `throw`/`catch`,
+type predicates (`block?`, `string?`, `integer?`, `decimal?`, `word?`,
+`logic?`) and the `copy/deep` refinement (refinement dispatch happens
+through path syntax, so `switch/default` works the same way). Not
+implemented (yet): general refinements on all natives, `parse`, tags/urls
+as literal types, `bind`, contexts as values.
 
 ## Files
 
-- `reb/` — the dialect package
-- `reb.py` — CLI runner
+- `reb/` — the dialect package (interpreter, natives, VID, JIT compiler)
+- `reb.py` — CLI runner (interpret, `--jit`, `-e`)
+- `rebcompiler.py` — reb → Python transpiler
+- `reb_gui.py`, `reb_richtext.py`, `reb_sheets.py`, `reb_idehelper.py` — the
+  standalone GUI stack
 - `examples/` — hello, numpy/pandas interop, VID GUI demo, todo apps
 - `tests/` — pytest suite (headless; VID tested against mock gui/side modules)

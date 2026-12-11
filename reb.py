@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reb - run Rebol-like dialect scripts on the PyLua interpreter.
+"""reb - run Rebol-like dialect scripts (standalone; no pylua required).
 
 Usage:
   python reb.py <script.reb>        Run a reb dialect script

@@ -273,8 +273,18 @@ class Evaluator:
     def _resolve_segments(self, segments, ctx, path):
         head = segments[0]
         obj = ctx.get(head.name, path.line)
-        if isinstance(obj, Native) and obj.arity == 0 and len(segments) > 1:
-            obj = obj.fn(ctx, [])
+        if isinstance(obj, Native):
+            if len(segments) > 1 and all(isinstance(s, Word) for s in segments[1:]):
+                from .natives import _NATIVES_BY_NAME, resolve_refinement
+                full = "/".join([head.name] + [s.name for s in segments[1:]])
+                whole = _NATIVES_BY_NAME.get(full)
+                if whole is not None:
+                    return whole
+                refined = resolve_refinement(obj, tuple(s.name for s in segments[1:]))
+                if refined is not None:
+                    return refined
+            if obj.arity == 0 and len(segments) > 1:
+                obj = obj.fn(ctx, [])
         for seg in segments[1:]:
             obj = self._path_step(obj, seg, path)
         return obj

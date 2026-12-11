@@ -25,6 +25,14 @@ class ReturnSignal(Exception):
         self.value = value
 
 
+class ThrownSignal(Exception):
+    """Raised by `throw`, caught by `catch`."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+
+
 class _NoneVal:
     _instance = None
 

@@ -6,14 +6,19 @@ from .evaluator import Context, Evaluator, Native, make_function
 from .lexer import lex
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Paren, Path, RebolError,
-    ReturnSignal, RebolFunction, SetWord, Word, form_value, mold_value,
-    truthy,
+    ReturnSignal, RebolFunction, SetWord, ThrownSignal, Word, form_value,
+    mold_value, truthy,
 )
+
+
+_NATIVES_BY_NAME = {}
 
 
 def _native(name, arity, literal=None):
     def deco(fn):
-        return Native(name, arity, fn, literal=literal)
+        native = Native(name, arity, fn, literal=literal)
+        _NATIVES_BY_NAME[name] = native
+        return native
     return deco
 
 
@@ -512,6 +517,326 @@ def _type_q(ctx, args):
     return f"python/{type(v).__name__}"
 
 
+# ---------- Rebol core vocabulary (compliance batch) ----------
+
+def _values_equal(a, b):
+    if isinstance(a, Word) and isinstance(b, Word):
+        return a.name.lower() == b.name.lower()
+    if isinstance(a, Word) and isinstance(b, str):
+        return a.name.lower() == b.lower()
+    if isinstance(a, str) and isinstance(b, Word):
+        return a.lower() == b.name.lower()
+    if a is NONE or b is NONE:
+        return a is b
+    try:
+        return a == b
+    except Exception:
+        return a is b
+
+
+@_native("case", 1, literal={0})
+def _case(ctx, args):
+    """case [cond1 [body1] cond2 [body2] ...] - first truthy condition wins."""
+    b = args[0]
+    if not isinstance(b, Block):
+        raise RebolError("case expects a block of condition/action pairs")
+    ev = ctx.eval_ref
+    i = 0
+    while i + 1 < len(b):
+        cond, i = ev.eval_operand(b, i, ctx)
+        cond, i = ev.maybe_infix(cond, b, i, ctx)
+        body = b[i]
+        i += 1
+        if truthy(cond):
+            if isinstance(body, Block):
+                return ev.do_block(body, ctx)
+            return body
+    return NONE
+
+
+def _do_switch(ctx, value, cases, default):
+    if not isinstance(cases, Block):
+        raise RebolError("switch expects a cases block")
+    i = 0
+    while i + 1 < len(cases):
+        key = cases[i]
+        body = cases[i + 1]
+        i += 2
+        keys = key if isinstance(key, (Block, list)) else [key]
+        if any(_values_equal(k, value) for k in keys):
+            if isinstance(body, Block):
+                return ctx.eval_ref.do_block(body, ctx)
+            return body
+    if default is not None:
+        if isinstance(default, Block):
+            return ctx.eval_ref.do_block(default, ctx)
+        return default
+    return NONE
+
+
+@_native("switch", 2, literal={1})
+def _switch(ctx, args):
+    return _do_switch(ctx, args[0], args[1], None)
+
+
+@_native("switch/default", 3, literal={1})
+def _switch_default(ctx, args):
+    return _do_switch(ctx, args[0], args[1], args[2])
+
+
+@_native("find", 2)
+def _find(ctx, args):
+    series, value = args
+    if isinstance(series, str):
+        needle = value if isinstance(value, str) else form_value(value)
+        idx = series.find(needle)
+        return series[idx:] if idx >= 0 else NONE
+    if isinstance(series, (Block, list, tuple)):
+        for idx, item in enumerate(series):
+            if _values_equal(item, value):
+                rest = list(series[idx:])
+                return Block(rest, line=getattr(series, "line", 0)) \
+                    if isinstance(series, Block) else rest
+    return NONE
+
+
+@_native("select", 2)
+def _select(ctx, args):
+    series, key = args
+    if isinstance(series, dict):
+        name = key.name if isinstance(key, Word) else form_value(key)
+        return series.get(name, NONE)
+    if isinstance(series, (Block, list, tuple)):
+        for idx, item in enumerate(series[:-1]):
+            if _values_equal(item, key):
+                return series[idx + 1]
+    return NONE
+
+
+@_native("remove", 1)
+def _remove(ctx, args):
+    s = args[0]
+    if isinstance(s, (Block, list)):
+        if s:
+            del s[0]
+        return s
+    if isinstance(s, str):
+        return s[1:]
+    raise RebolError("remove expects a series")
+
+
+@_native("clear", 1)
+def _clear(ctx, args):
+    s = args[0]
+    if isinstance(s, (Block, list)):
+        del s[:]
+        return s
+    if isinstance(s, str):
+        return ""
+    raise RebolError("clear expects a series")
+
+
+@_native("sort", 1)
+def _sort(ctx, args):
+    s = args[0]
+    if isinstance(s, (Block, list)):
+        try:
+            s.sort()
+        except TypeError:
+            s.sort(key=form_value)
+        return s
+    if isinstance(s, str):
+        return "".join(sorted(s))
+    raise RebolError("sort expects a series")
+
+
+@_native("reverse", 1)
+def _reverse(ctx, args):
+    s = args[0]
+    if isinstance(s, (Block, list)):
+        s.reverse()
+        return s
+    if isinstance(s, str):
+        return s[::-1]
+    raise RebolError("reverse expects a series")
+
+
+@_native("unique", 1)
+def _unique(ctx, args):
+    s = args[0]
+    if isinstance(s, (Block, list)):
+        out = []
+        for item in s:
+            if not any(_values_equal(item, seen) for seen in out):
+                out.append(item)
+        return Block(out, line=getattr(s, "line", 0)) if isinstance(s, Block) else out
+    if isinstance(s, str):
+        return "".join(dict.fromkeys(s))
+    raise RebolError("unique expects a series")
+
+
+@_native("replace", 3)
+def _replace(ctx, args):
+    series, old, new = args
+    if isinstance(series, str):
+        needle = old if isinstance(old, str) else form_value(old)
+        return series.replace(needle, form_value(new), 1)
+    if isinstance(series, (Block, list)):
+        for idx, item in enumerate(series):
+            if _values_equal(item, old):
+                series[idx] = new
+                break
+        return series
+    raise RebolError("replace expects a series")
+
+
+@_native("uppercase", 1)
+def _uppercase(ctx, args):
+    v = args[0]
+    if isinstance(v, str):
+        return v.upper()
+    if isinstance(v, (Block, list)):
+        return [x.upper() if isinstance(x, str) else x for x in v]
+    raise RebolError("uppercase expects a string")
+
+
+@_native("lowercase", 1)
+def _lowercase(ctx, args):
+    v = args[0]
+    if isinstance(v, str):
+        return v.lower()
+    if isinstance(v, (Block, list)):
+        return [x.lower() if isinstance(x, str) else x for x in v]
+    raise RebolError("lowercase expects a string")
+
+
+@_native("trim", 1)
+def _trim(ctx, args):
+    v = args[0]
+    if isinstance(v, str):
+        return v.strip()
+    raise RebolError("trim expects a string")
+
+
+@_native("absolute", 1)
+def _absolute(ctx, args):
+    return abs(args[0])
+
+
+@_native("negate", 1)
+def _negate(ctx, args):
+    return -args[0]
+
+
+@_native("round", 1)
+def _round(ctx, args):
+    v = args[0]
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return v
+    import math
+    return v if isinstance(v, int) else (
+        int(math.floor(v + 0.5)) if v >= 0 else -int(math.floor(-v + 0.5)))
+
+
+@_native("power", 2)
+def _power(ctx, args):
+    return args[0] ** args[1]
+
+
+@_native("random", 1)
+def _random(ctx, args):
+    import random
+    v = args[0]
+    if isinstance(v, bool):
+        return random.random() < 0.5
+    if isinstance(v, int):
+        return random.randint(1, v)
+    if isinstance(v, float):
+        return random.random() * v
+    raise RebolError("random expects a number or logic")
+
+
+@_native("attempt", 1, literal={0})
+def _attempt(ctx, args):
+    b = args[0]
+    if isinstance(b, Block):
+        try:
+            return ctx.eval_ref.do_block(b, ctx)
+        except (BreakSignal, ReturnSignal, ThrownSignal):
+            raise
+        except Exception:
+            return NONE
+    return b
+
+
+@_native("throw", 1)
+def _throw(ctx, args):
+    raise ThrownSignal(args[0] if args else NONE)
+
+
+@_native("catch", 1, literal={0})
+def _catch(ctx, args):
+    b = args[0]
+    if not isinstance(b, Block):
+        raise RebolError("catch expects a block")
+    try:
+        return ctx.eval_ref.do_block(b, ctx)
+    except ThrownSignal as t:
+        return t.value
+
+
+@_native("block?", 1)
+def _block_q(ctx, args):
+    return isinstance(args[0], (Block, list))
+
+
+@_native("string?", 1)
+def _string_q(ctx, args):
+    return isinstance(args[0], str)
+
+
+@_native("integer?", 1)
+def _integer_q(ctx, args):
+    return isinstance(args[0], int) and not isinstance(args[0], bool)
+
+
+@_native("decimal?", 1)
+def _decimal_q(ctx, args):
+    return isinstance(args[0], float)
+
+
+@_native("word?", 1)
+def _word_q(ctx, args):
+    return isinstance(args[0], Word)
+
+
+@_native("logic?", 1)
+def _logic_q(ctx, args):
+    return isinstance(args[0], bool)
+
+
+# ---------- refinements (copy/deep and friends) ----------
+
+def _deep_copy(v):
+    if isinstance(v, Block):
+        return Block([_deep_copy(x) for x in v], line=v.line)
+    if isinstance(v, Paren):
+        return Paren([_deep_copy(x) for x in v], line=v.line)
+    if isinstance(v, list):
+        return [_deep_copy(x) for x in v]
+    return v
+
+
+_REFINEMENTS = {
+    ("copy", ("deep",)): _deep_copy,
+}
+
+
+def resolve_refinement(native, names):
+    """Return a plain callable for a refined native (e.g. copy/deep)."""
+    return _REFINEMENTS.get((native.name, tuple(names)))
+
+
 def make_global_context():
     ctx = Context()
     ev = Evaluator()
@@ -583,10 +908,19 @@ def _bind_script_info(ctx, filename):
         ctx.define("script-dir", directory)
 
 
+def _import_first(*names):
+    """Import the first available module (reb_* preferred, pylua_* fallback)."""
+    for name in names:
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    return None
+
+
 def _try_bind_gui(ctx):
-    try:
-        import pylua_gui as gui
-    except ImportError:
+    gui = _import_first("reb_gui", "pylua_gui")
+    if gui is None:
         return
     ctx.define("gui", gui)
     # expose every public gui function as a word (entry_get, table_rows,
@@ -601,10 +935,9 @@ def _try_bind_gui(ctx):
             ctx.define(name, obj)
     # optional gui extension modules (richtext editor, spreadsheet grid,
     # IDE completion helper); each binds independently when importable
-    for modname in ("pylua_richtext", "pylua_sheets", "pylua_idehelper"):
-        try:
-            mod = importlib.import_module(modname)
-        except ImportError:
+    for logical in ("richtext", "sheets", "idehelper"):
+        mod = _import_first(f"reb_{logical}", f"pylua_{logical}")
+        if mod is None:
             continue
         for name in dir(mod):
             if name.startswith("_"):

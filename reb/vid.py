@@ -1,4 +1,4 @@
-"""VID-like face dialect for reb, driving the pylua_gui (wxPython) module.
+"""VID-like face dialect for reb, driving the reb_gui (wxPython) module.
 
 Example:
 
@@ -26,38 +26,46 @@ from .values import NONE, Block, Pair, RebolError, SetWord, Word, truthy
 _GUI = None
 
 
+def _import_first(*names):
+    """Import the first available module (reb_* preferred, pylua_* fallback)."""
+    import importlib
+    for name in names:
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    return None
+
+
 def _gui_module():
     global _GUI
     if _GUI is None:
-        try:
-            import pylua_gui as gui
-        except ImportError as e:
+        gui = _import_first("reb_gui", "pylua_gui")
+        if gui is None:
             raise RebolError(
-                "view requires wxPython and pylua_gui.py on the path "
-                f"(pip install wxPython): {e}")
+                "view requires wxPython and reb_gui.py on the path "
+                "(pip install wxPython)")
         _GUI = gui
     return _GUI
 
 
 _SIDE_MODULES = {}
 _SIDE_REQUIREMENTS = {
-    "pylua_richtext": "richtext",
-    "pylua_sheets": "sheet",
+    "richtext": "richtext",
+    "sheets": "sheet",
 }
 
 
-def _side_module(modname):
-    mod = _SIDE_MODULES.get(modname)
+def _side_module(logical):
+    mod = _SIDE_MODULES.get(logical)
     if mod is None:
-        import importlib
-        try:
-            mod = importlib.import_module(modname)
-        except ImportError as e:
-            feature = _SIDE_REQUIREMENTS.get(modname, modname)
+        mod = _import_first(f"reb_{logical}", f"pylua_{logical}")
+        if mod is None:
+            feature = _SIDE_REQUIREMENTS.get(logical, logical)
             raise RebolError(
-                f"'{feature}' requires {modname}.py on the path "
-                f"(needs wxPython): {e}")
-        _SIDE_MODULES[modname] = mod
+                f"'{feature}' requires reb_{logical}.py on the path "
+                "(needs wxPython)")
+        _SIDE_MODULES[logical] = mod
     return mod
 
 
@@ -130,10 +138,10 @@ _FACE_SETTERS = {
                  "labels": "set_col_labels"},
 }
 # face kinds whose getter/setter functions live in a side module
-# instead of pylua_gui
+# instead of reb_gui (logical names; reb_* is preferred, pylua_* fallback)
 _FACE_MODULES = {
-    "richtext": "pylua_richtext",
-    "datagrid": "pylua_sheets",
+    "richtext": "richtext",
+    "datagrid": "sheets",
 }
 
 
@@ -168,7 +176,7 @@ def face_setattr(widget, name, value):
     if kind is None:
         return False
     if kind == "datagrid" and name == "data" and isinstance(value, Block):
-        mod = _side_module("pylua_sheets")
+        mod = _side_module("sheets")
         for r, row in enumerate(value):
             cells = row if isinstance(row, Block) else [row]
             for c, val in enumerate(cells):
@@ -494,7 +502,7 @@ class _View:
             return i
 
         if name in ("richtext", "rich-text"):
-            mod = _side_module("pylua_richtext")
+            mod = _side_module("richtext")
             arg, i = self._take_arg(i + 1, "")
             default = arg if isinstance(arg, str) else ""
             w = mod.richtext(self._ensure_window(), "", default)
@@ -503,7 +511,7 @@ class _View:
             return i
 
         if name in ("sheet", "datagrid", "grid"):
-            mod = _side_module("pylua_sheets")
+            mod = _side_module("sheets")
             size, i = self._take_arg(i + 1, None, want=(Pair,))
             rows, cols = (size.x, size.y) if isinstance(size, Pair) else (10, 5)
             w = mod.datagrid(self._ensure_window(), rows, cols)
