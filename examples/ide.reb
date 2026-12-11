@@ -467,9 +467,9 @@ on-run: func [btn] [
     launched: false
 
     either sys/platform/startswith "win" [
-        inner: rejoin ["cd /d " (shq info/cwd) " && " (shq info/python)
-            " " (shq info/rebpy) " " (shq info/script)]
-        res: attempt [subprocess/Popen (reduce ["cmd.exe" "/k" inner])]
+        res: attempt [subprocess/Popen (rejoin [
+            {cmd /c start "reb run" /D } (shq info/cwd)
+            { cmd /k call } (shq info/python) " " (shq info/rebpy) " " (shq info/script)])]
         if not none? res [
             launched: true
         ]

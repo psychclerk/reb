@@ -315,6 +315,12 @@ class Evaluator:
                 except IndexError:
                     raise RebolError(f"path {path}: index out of range", path.line)
         if not hasattr(obj, name):
+            # gui objects expose Python CamelCase methods; allow the
+            # Rebol-style lowercase word (w/destroy -> frame.Destroy)
+            if name and name[0].isalpha() and name.islower():
+                camel = name[0].upper() + name[1:]
+                if hasattr(obj, camel):
+                    return getattr(obj, camel)
             raise RebolError(f"path {path}: '{type(obj).__name__}' has no attribute '{name}'", path.line)
         return getattr(obj, name)
 
