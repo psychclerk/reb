@@ -22,6 +22,9 @@ class FakeGui:
         self.status_texts = []
         self.messages = []
         self.confirmed = True
+        self.editor_values = {}
+        self.open_path_answer = ""
+        self.yesno_answer = "no"
 
     def _rec(self, name, *args):
         self.calls.append((name,) + tuple(args))
@@ -158,6 +161,134 @@ class FakeGui:
 
     def table_selected(self, tbl):
         return self.selected_row
+
+    # ---- IDE-style widget families: tabs, splitter, editor, bindings ----
+
+    def tabs(self, parent):
+        return self._rec("tabs", parent)
+
+    def tabs_add(self, nb, title):
+        return self._rec("tabs_add", nb, title)
+
+    def tabs_select(self, nb, idx):
+        self.calls.append(("tabs_select", nb, idx))
+
+    def tabs_set_title(self, nb, idx, title):
+        self.calls.append(("tabs_set_title", nb, idx, title))
+
+    def tabs_remove(self, nb, idx):
+        self.calls.append(("tabs_remove", nb, idx))
+
+    def tabs_on_change(self, nb, callback):
+        self.calls.append(("tabs_on_change", nb))
+        if callback is not None:
+            self.callbacks[("tabs", id(nb))] = callback
+
+    def splitter(self, parent, orientation="horizontal"):
+        return self._rec("splitter", parent, orientation)
+
+    def splitter_min_size(self, sp, size):
+        self.calls.append(("splitter_min_size", sp, size))
+
+    def splitter_split_vertical(self, sp, left, right, sash=200):
+        self.calls.append(("splitter_split_vertical", sp, left, right, sash))
+
+    def editor(self, parent, text="", theme="dark", language="pylua",
+               face="Consolas", size=12):
+        widget = self._rec("editor", parent, text, theme, language, face, size)
+        self.editor_values[id(widget)] = str(text)
+        return widget
+
+    def editor_get_text(self, e):
+        return self.editor_values.get(id(e), "")
+
+    def editor_set_text(self, e, text):
+        self.editor_values[id(e)] = str(text)
+        self.calls.append(("editor_set_text", e, str(text)))
+
+    def editor_get_cursor(self, e):
+        return "1:1"
+
+    def editor_set_theme(self, e, theme):
+        self.calls.append(("editor_set_theme", e, theme))
+
+    def editor_set_readonly(self, e, flag=True):
+        self.calls.append(("editor_set_readonly", e, flag))
+
+    def editor_set_modified(self, e, flag=False):
+        self.calls.append(("editor_set_modified", e, flag))
+
+    def editor_find(self, e, needle):
+        self.calls.append(("editor_find", e, needle))
+
+    def editor_goto_line(self, e, line):
+        self.calls.append(("editor_goto_line", e, line))
+
+    def editor_on_change(self, e, callback):
+        self.calls.append(("editor_on_change", e))
+        if callback is not None:
+            self.callbacks[("editor_on_change", id(e))] = callback
+
+    def editor_on_cursor(self, e, callback):
+        self.calls.append(("editor_on_cursor", e))
+        if callback is not None:
+            self.callbacks[("editor_on_cursor", id(e))] = callback
+
+    def editor_fold_all(self, e):
+        self.calls.append(("editor_fold_all", e))
+
+    def editor_unfold_all(self, e):
+        self.calls.append(("editor_unfold_all", e))
+
+    def button_size(self, btn, w, h):
+        self.calls.append(("button_size", btn, w, h))
+
+    def table_on_double_click(self, tbl, callback):
+        self.calls.append(("table_on_double_click", tbl))
+        if callback is not None:
+            self.callbacks[("table_dclick", id(tbl))] = callback
+
+    def table_on_select(self, tbl, callback):
+        self.calls.append(("table_on_select", tbl))
+        if callback is not None:
+            self.callbacks[("table_select", id(tbl))] = callback
+
+    def entry_on_change(self, ent, callback):
+        self.calls.append(("entry_on_change", ent))
+        if callback is not None:
+            self.callbacks[("entry_on_change", id(ent))] = callback
+
+    def info(self, title, text=""):
+        self.messages.append((str(title), str(text)))
+
+    def warning(self, title, text=""):
+        self.messages.append((str(title), str(text)))
+
+    def error(self, title, text=""):
+        self.messages.append((str(title), str(text)))
+
+    def editor_replace_all(self, e, needle, repl):
+        text = self.editor_values.get(id(e), "")
+        n = text.count(str(needle))
+        if n:
+            self.editor_values[id(e)] = text.replace(str(needle), str(repl))
+        self.calls.append(("editor_replace_all", e, needle, repl, n))
+        return n
+
+    def bind(self, win, event_type, shortcut, callback):
+        self.calls.append(("bind", win, event_type, shortcut))
+        if callback is not None:
+            self.callbacks[("bind", str(shortcut))] = callback
+
+    def openfile(self, title="Open", filter_str=""):
+        return self.open_path_answer
+
+    def savefile(self, title="Save", filter_str=""):
+        return ""
+
+    def ask_yesno(self, title="Question", text=""):
+        self.messages.append((str(title), str(text)))
+        return self.yesno_answer
 
     def quit(self):
         self.calls.append(("quit",))

@@ -122,6 +122,9 @@ class Native:
     def __repr__(self):
         return f"!{self.name}"
 
+    def __call__(self, ctx, args):
+        return self.fn(ctx, args)
+
 
 class Evaluator:
     def __init__(self):
@@ -390,6 +393,19 @@ class Evaluator:
                         val, i = self.eval_operand(block, i, ctx)
                         val, i = self.maybe_infix(val, block, i, ctx)
                         args.append(val)
+                    elif t in (Word, GetWord):
+                        # a word that resolves to a plain value binds to the
+                        # next optional parameter; a callable word belongs to
+                        # the following statement
+                        try:
+                            resolved = ctx.get(nxt.name, nxt.line)
+                        except RebolError:
+                            break
+                        if resolved is None or (callable(resolved)
+                                                and not isinstance(resolved, (Block, list))):
+                            break
+                        args.append(resolved)
+                        i += 1
                     else:
                         break
             elif required == 0:

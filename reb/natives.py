@@ -380,7 +380,7 @@ def _copy(ctx, args):
 
 @_native("none?", 1)
 def _none_q(ctx, args):
-    return args[0] is NONE
+    return args[0] is NONE or args[0] is None
 
 
 @_native("not", 1)
