@@ -13,7 +13,7 @@ import importlib
 import inspect
 
 from .values import (
-    NONE, Block, BreakSignal, GetWord, LitWord, Paren, Path, RebolError,
+    NONE, Block, BreakSignal, GetWord, LitWord, Pair, Paren, Path, RebolError,
     ReturnSignal, RebolFunction, SetWord, Word, form_value, mold_value,
     truthy,
 )
@@ -75,6 +75,11 @@ class Context:
         while ctx is not None:
             if name in ctx.vars:
                 return ctx.vars[name]
+            gui = ctx.vars.get("gui")
+            if gui is not None and not isinstance(gui, Native) and hasattr(gui, name):
+                # word fallback into the bound gui module (pylua_gui), so
+                # entry_get, table_rows, label_text, ... work as plain words
+                return getattr(gui, name)
             ctx = ctx.parent
         raise RebolError(f"{name} has no value", line)
 
@@ -255,18 +260,33 @@ class Evaluator:
             raise RebolError(f"path {path}: '{type(obj).__name__}' has no attribute '{name}'", path.line)
         return getattr(obj, name)
 
+    _GREEDY_ARG_TYPES = (str, int, float, Pair, Paren, GetWord, LitWord)
+
     def collect_py_args(self, fn, block, i, ctx):
         required = 0
         has_var = False
+        has_optional = False
         try:
             sig = inspect.signature(fn)
         except (TypeError, ValueError):
             sig = None
+        if sig is None:
+            # opaque callable (C extension, e.g. sqlite3.Connection.execute):
+            # greedily consume explicit values/parens, stop at words
+            args = []
+            while i < len(block) and isinstance(block[i], self._GREEDY_ARG_TYPES) \
+                    and not isinstance(block[i], bool):
+                val, i = self.eval_operand(block, i, ctx)
+                val, i = self.maybe_infix(val, block, i, ctx)
+                args.append(val)
+            return args, i
         if sig is not None:
             for p in sig.parameters.values():
                 if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
                     if p.default is inspect.Parameter.empty:
                         required += 1
+                    else:
+                        has_optional = True
                 elif p.kind is inspect.Parameter.VAR_POSITIONAL:
                     has_var = True
         args = []
@@ -274,12 +294,41 @@ class Evaluator:
             val, i = self.eval_operand(block, i, ctx)
             val, i = self.maybe_infix(val, block, i, ctx)
             args.append(val)
-        if required == 0 and i < len(block):
+        if i < len(block):
             nxt = block[i]
-            takes_operand = has_var or type(nxt) is not Word
-            if takes_operand and type(nxt) is not SetWord:
+            if has_var:
+                # *args callables consume values; a word that resolves to a
+                # callable is treated as the next statement's call, other
+                # resolving words are arguments (label_text status "hint")
+                while i < len(block):
+                    nxt = block[i]
+                    t = type(nxt)
+                    if t in (SetWord, Block):
+                        break
+                    if t in (Word, GetWord):
+                        try:
+                            resolved = ctx.get(nxt.name, nxt.line)
+                        except RebolError:
+                            resolved = None
+                        if resolved is not None and callable(resolved) \
+                                and not isinstance(resolved, (Block, list)):
+                            break
+                        args.append(resolved if resolved is not None else nxt)
+                        i += 1
+                        continue
+                    val, i = self.eval_operand(block, i, ctx)
+                    val, i = self.maybe_infix(val, block, i, ctx)
+                    args.append(val)
+            elif required == 0:
+                takes_operand = type(nxt) is not Word and type(nxt) is not SetWord
+                if takes_operand:
+                    val, i = self.eval_operand(block, i, ctx)
+                    val, i = self.maybe_infix(val, block, i, ctx)
+                    args.append(val)
+            elif has_optional and type(nxt) is Paren:
+                # explicit paren argument binds to the first optional
+                # positional parameter, e.g. conn/execute "..." (reduce [x])
                 val, i = self.eval_operand(block, i, ctx)
-                val, i = self.maybe_infix(val, block, i, ctx)
                 args.append(val)
         return args, i
 

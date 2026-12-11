@@ -41,12 +41,11 @@ def _reduce(ctx, args):
         return b
     ev = ctx.eval_ref
     out = Block(line=b.line)
-    for v in b:
-        if isinstance(v, (Word, Path, Paren)):
-            val, _ = ev.eval_operand(Block([v]), 0, ctx)
-            out.append(val)
-        else:
-            out.append(v)
+    i = 0
+    while i < len(b):
+        val, i = ev.eval_operand(b, i, ctx)
+        val, i = ev.maybe_infix(val, b, i, ctx)
+        out.append(val)
     return out
 
 
@@ -88,9 +87,12 @@ def _all(ctx, args):
     b = args[0]
     if not isinstance(b, Block):
         return b
+    ev = ctx.eval_ref
     last = NONE
-    for item in b:
-        val, _ = ctx.eval_ref.eval_operand(Block([item]), 0, ctx)
+    i = 0
+    while i < len(b):
+        val, i = ev.eval_operand(b, i, ctx)
+        val, i = ev.maybe_infix(val, b, i, ctx)
         if not truthy(val):
             return NONE
         last = val
@@ -102,8 +104,11 @@ def _any(ctx, args):
     b = args[0]
     if not isinstance(b, Block):
         return b
-    for item in b:
-        val, _ = ctx.eval_ref.eval_operand(Block([item]), 0, ctx)
+    ev = ctx.eval_ref
+    i = 0
+    while i < len(b):
+        val, i = ev.eval_operand(b, i, ctx)
+        val, i = ev.maybe_infix(val, b, i, ctx)
         if truthy(val):
             return val
     return NONE
@@ -321,6 +326,16 @@ def _append(ctx, args):
     raise RebolError("append expects a series")
 
 
+@_native("put", 2)
+def _put(ctx, args):
+    """Append a single value to a series, even when the value is a block."""
+    series, value = args
+    if isinstance(series, (Block, list)):
+        series.append(value)
+        return series
+    raise RebolError("put expects a series")
+
+
 @_native("insert", 2)
 def _insert(ctx, args):
     series, value = args
@@ -498,6 +513,7 @@ def make_global_context():
         obj = getattr(module, objname)
         if isinstance(obj, Native):
             ctx.define(obj.name, obj)
+    _try_bind_gui(ctx)
     return ctx
 
 
@@ -557,6 +573,16 @@ def _bind_script_info(ctx, filename):
 def _try_bind_gui(ctx):
     try:
         import pylua_gui as gui
-        ctx.define("gui", gui)
     except ImportError:
-        pass
+        return
+    ctx.define("gui", gui)
+    # expose every public gui function as a word (entry_get, table_rows,
+    # label_text, ...); natives and user bindings keep precedence
+    for name in dir(gui):
+        if name.startswith("_"):
+            continue
+        if ctx.has(name):
+            continue
+        obj = getattr(gui, name)
+        if callable(obj):
+            ctx.define(name, obj)

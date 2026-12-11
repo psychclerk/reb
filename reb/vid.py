@@ -12,9 +12,11 @@ Example:
     ]
 
 Layout words: window, panel, across, below, return.
-Widget words: text, field, area, button, check, radio, drop, slider, progress.
+Widget words: text, field, area, button, check, radio, drop, slider,
+progress, table. `do [...]` runs a block after layout, before events.
 Attribute words apply to the most recent widget: size, color, bg, tooltip,
-text, data, on-click, on-change, on-select, on-enter, on-action.
+columns, data, on-click, on-change, on-select, on-enter. For tables,
+data sets the rows; for dropdowns, the items.
 
 A `word:` set-word directly before a widget word binds that name to the
 created widget inside the script's context, so callbacks can use it.
@@ -75,6 +77,7 @@ class _View:
         self.pending_name = None
         self.last_widget = None
         self.last_kind = None
+        self.post = []
 
     # ---------- helpers ----------
 
@@ -138,6 +141,8 @@ class _View:
                 raise RebolError(f"view: unexpected value {v!r}")
             i = self._handle(v, i)
         self._ensure_window()
+        for body in self.post:
+            self.ctx.eval_ref.do_block(body, self.ctx)
         return self.win
 
     def _handle(self, word, i):
@@ -180,11 +185,6 @@ class _View:
             return i + 1
 
         if name == "text":
-            if self.last_widget is not None and self.last_kind is not None:
-                arg, i = self._take_arg(i + 1)
-                if arg is not None:
-                    self._kind_fn(self.last_kind, "text")(self.last_widget, arg)
-                return i
             arg, i = self._take_arg(i + 1, "")
             w = gui.label(self._ensure_window(), str(arg))
             self._add(w)
@@ -205,6 +205,14 @@ class _View:
             w = gui.textarea(self._ensure_window(), "", default)
             self._add(w, expand=True)
             self.last_kind = "textarea"
+            return i
+
+        if name in ("table", "listview"):
+            cols, i = self._take_arg(i + 1, None, want=(Block,))
+            columns = [str(c) for c in cols] if isinstance(cols, Block) else []
+            w = gui.table(self._ensure_window(), columns)
+            self._add(w, expand=True)
+            self.last_kind = "table"
             return i
 
         if name == "button":
@@ -282,13 +290,35 @@ class _View:
             self._kind_fn(self.last_kind, "tooltip")(self.last_widget, arg)
             return i
 
+        if name == "columns":
+            self._require_widget(name)
+            arg, i = self._take_arg(i + 1, want=(Block,))
+            if isinstance(arg, Block):
+                self._kind_fn(self.last_kind, "columns")(self.last_widget,
+                                                          [str(x) for x in arg])
+            else:
+                raise RebolError("view: columns expects a block of names")
+            return i
+
         if name == "data":
             self._require_widget(name)
-            arg, i = self._take_arg(i + 1)
-            if isinstance(arg, Block):
-                self._kind_fn(self.last_kind, "items")(self.last_widget, [str(x) for x in arg])
+            arg, i = self._take_arg(i + 1, want=(Block,))
+            if not isinstance(arg, Block):
+                raise RebolError("view: data expects a block")
+            if self.last_kind == "table":
+                rows = [list(r) if isinstance(r, Block) else r for r in arg]
+                self.gui.table_rows(self.last_widget, rows)
             else:
-                raise RebolError("view: data expects a block of items")
+                self._kind_fn(self.last_kind, "items")(self.last_widget,
+                                                       [str(x) for x in arg])
+            return i
+
+        if name == "do":
+            arg, i = self._take_arg(i + 1, want=(Block,))
+            if isinstance(arg, Block):
+                self.post.append(arg)
+            else:
+                raise RebolError("view: do expects a block to run after layout")
             return i
 
         if name.startswith("on-"):

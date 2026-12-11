@@ -17,9 +17,10 @@ wxPython GUI library (`pylua_gui.py`):
 ```bash
 python reb.py examples/hello.reb
 python reb.py examples/numpy.reb          # needs numpy + pandas
+python reb.py examples/todo.reb           # sqlite3 + VID todo app (wxPython)
 python reb.py examples/gui-demo.reb       # needs wxPython (pip install wxPython)
 python reb.py -e 'Rebol [] print 2 + 3'
-python -m pytest tests/                   # 26 tests, headless (GUI tests use a mock)
+python -m pytest tests/                   # 30 tests, headless (GUI tested via a mock)
 ```
 
 A script must start with a `Rebol [...]` dialect header; the header block is
@@ -92,7 +93,17 @@ print os/getcwd                 ; zero-arg callables just evaluate
 
 Callables with required parameters consume Rebol-style arguments from the
 stream; operators bind tighter than call arguments, so `print 1 + 2` prints
-`3`.
+`3`. Optional parameters bind an explicit following paren, which is how
+sqlite3 parameter binding works:
+
+```rebol
+conn/execute "INSERT INTO todos (task) VALUES (?)" (reduce [text])
+conn/commit
+```
+
+Every public `pylua_gui` function is also reachable as a plain word
+(`entry_get`, `table_rows`, `label_text`, ...) — words defined by the script
+keep precedence.
 
 ### reb modules from PyLua
 
@@ -140,8 +151,10 @@ view [
 | `radio "Label"` | radio (grouped per window) |
 | `drop data ["a" "b"]` | dropdown with items |
 | `slider 0 100` / `progress 0` | slider / progress gauge |
+| `table columns ["Id" "Task"]` | list-control table (see `examples/todo.reb`) |
 | `size 200x30` `color "red"` `bg "#eee"` `tooltip "..."` | attributes on the last widget |
-| `data [...]` | set dropdown items |
+| `data [...]` | set table rows or dropdown items |
+| `do [...]` | run a block after layout, before the event loop starts |
 | `on-click [...]` `on-change [...]` `on-select [...]` `on-enter [...]` | event blocks |
 | `word:` before a widget | binds the widget into the script context (e.g. `name: field`) |
 | `quit` | exit the event loop |
