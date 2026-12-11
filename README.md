@@ -232,9 +232,9 @@ for Python objects.
 Everything inside event blocks is the full dialect **plus Python**: imported
 modules are usable directly in callbacks.
 
-Window and panel surfaces use the platform's default window background
-(`wx.SYS_COLOUR_WINDOW`), so apps match native windows on Windows (light in
-light mode, dark when the system uses dark mode) instead of wx's raw default.
+Window and panel surfaces use the classic Windows grey dialog background
+(`wx.SYS_COLOUR_BTNFACE`), so apps match native Windows form/dialog windows
+instead of plain white or wx's raw default.
 
 Beyond the VID words, every `reb_gui` function is a plain word, which is
 how scripts do the full GUI lifecycle: child windows (`window "T" 360 220`,

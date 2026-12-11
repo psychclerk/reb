@@ -101,6 +101,15 @@ def _evaluate_operand(block, i, ctx):
 # getter/setter functions of pylua_gui.
 
 MISSING = object()
+_VID_KEYWORDS = {
+    "window", "panel", "across", "below", "return", "text", "field",
+    "entry", "area", "textarea", "table", "listview", "button", "check",
+    "radio", "drop", "drop-down", "dropdown", "slider", "progress",
+    "size", "color", "bg", "tooltip", "columns", "data", "do", "menu",
+    "statusbar", "quit", "richtext", "rich-text", "sheet", "datagrid",
+    "grid", "item", "menu-item", "separator", "submenu",
+}
+
 _FACE_KINDS = {}
 # keep a reference per registered id so ids are never reused by a
 # different (newly created) widget while still registered
@@ -203,6 +212,7 @@ class _View:
         self.parent = None
         self.top = None
         self.cur = None
+        self.stack = []
         self.pending_name = None
         self.last_widget = None
         self.last_kind = None
@@ -231,17 +241,25 @@ class _View:
         if i < len(block):
             v = block[i]
             if not isinstance(v, SetWord):
+                if isinstance(v, Word):
+                    if v.name in _VID_KEYWORDS or v.name.startswith("on-"):
+                        return default, i
+                    if not self.ctx.has(v.name):
+                        return default, i
+                    v = self.ctx.get(v.name)
                 if want is None or isinstance(v, want):
-                    if isinstance(v, Word):
-                        if self.ctx.has(v.name):
-                            return self.ctx.get(v.name), i + 1
-                    else:
-                        return v, i + 1
+                    return v, i + 1
         return default, i
 
-    def _add(self, widget, expand=False):
+    def _container(self):
+        self._ensure_window()
+        return self.parent
+
+    def _add(self, widget, expand=False, proportion=None):
+        if proportion is None:
+            proportion = 1 if expand else 0
         self.gui.layout_add(self.cur, widget, padding=5, expand=expand,
-                            proportion=1 if expand else 0)
+                            proportion=proportion)
         self._bind(widget)
         self.last_widget = widget
         return widget
@@ -297,7 +315,11 @@ class _View:
         if name == "window":
             title, i = self._take_arg(i + 1, "Rebol View", want=(str,))
             size, i = self._take_arg(i, None, want=(Pair,))
-            w, h = (size.x, size.y) if isinstance(size, Pair) else (640, 480)
+            if isinstance(size, Pair):
+                w, h = size.x, size.y
+            else:
+                w, i = self._take_arg(i, 640, want=(int,))
+                h, i = self._take_arg(i, 480, want=(int,))
             self._ensure_window(str(title), w, h)
             self._bind(self.win)
             return i
@@ -307,9 +329,9 @@ class _View:
             pnl = gui.panel(self.parent)
             sizer = gui.layout_vertical(pnl)
             gui.layout_set_top(pnl, sizer)
+            self.stack.append((self.parent, self.cur))
             self.gui.layout_add(self.cur, pnl, padding=5, expand=True, proportion=1)
             self.parent = pnl
-            self.top = sizer
             self.cur = sizer
             self._bind(pnl)
             self._face(pnl, "panel")
@@ -318,18 +340,22 @@ class _View:
         if name == "across":
             self._ensure_window()
             row = gui.layout_horizontal()
+            self.stack.append((self.parent, self.cur))
             gui.layout_add(self.cur, row, padding=0, expand=True, proportion=0)
             self.cur = row
             return i + 1
 
         if name in ("below", "return"):
-            self._ensure_window()
-            self.cur = self.top
+            if self.stack:
+                self.parent, self.cur = self.stack.pop()
+            else:
+                self._ensure_window()
+                self.cur = self.top
             return i + 1
 
         if name == "text":
             arg, i = self._take_arg(i + 1, "")
-            w = gui.label(self._ensure_window(), str(arg))
+            w = gui.label(self._container(), str(arg))
             self._add(w)
             self._face(w, "label")
             return i
@@ -337,15 +363,15 @@ class _View:
         if name in ("field", "entry"):
             arg, i = self._take_arg(i + 1, "")
             default = arg if isinstance(arg, str) else ""
-            w = gui.entry(self._ensure_window(), "", default)
-            self._add(w, expand=True)
+            w = gui.entry(self._container(), "", default)
+            self._add(w, expand=True, proportion=0)
             self._face(w, "entry")
             return i
 
         if name in ("area", "textarea"):
             arg, i = self._take_arg(i + 1, "")
             default = arg if isinstance(arg, str) else ""
-            w = gui.textarea(self._ensure_window(), "", default)
+            w = gui.textarea(self._container(), "", default)
             self._add(w, expand=True)
             self._face(w, "textarea")
             return i
@@ -353,7 +379,7 @@ class _View:
         if name in ("table", "listview"):
             cols, i = self._take_arg(i + 1, None, want=(Block,))
             columns = [str(c) for c in cols] if isinstance(cols, Block) else []
-            w = gui.table(self._ensure_window(), columns)
+            w = gui.table(self._container(), columns)
             self._add(w, expand=True)
             self._face(w, "table")
             return i
@@ -365,7 +391,7 @@ class _View:
             if isinstance(action, Block):
                 body, ctx = action, self.ctx
                 cb = lambda _w=None, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
-            w = gui.button(self._ensure_window(), str(label), cb)
+            w = gui.button(self._container(), str(label), cb)
             self._add(w)
             self._face(w, "button")
             return i
@@ -373,20 +399,20 @@ class _View:
         if name == "check":
             label, i = self._take_arg(i + 1, "")
             state, i = self._take_arg(i, False)
-            w = gui.checkbox(self._ensure_window(), str(label), truthy(state))
+            w = gui.checkbox(self._container(), str(label), truthy(state))
             self._add(w)
             self._face(w, "checkbox")
             return i
 
         if name == "radio":
             label, i = self._take_arg(i + 1, "")
-            w = gui.radio(self._ensure_window(), "radio-group", str(label), label)
+            w = gui.radio(self._container(), "radio-group", str(label), label)
             self._add(w)
             self._face(w, "radio")
             return i
 
         if name in ("drop", "drop-down", "dropdown"):
-            w = gui.dropdown(self._ensure_window(), "", [])
+            w = gui.dropdown(self._container(), "", [])
             self._add(w)
             self._face(w, "dropdown")
             return i + 1
@@ -394,14 +420,14 @@ class _View:
         if name == "slider":
             lo, i = self._take_arg(i + 1, 0)
             hi, i = self._take_arg(i, 100)
-            w = gui.slider(self._ensure_window(), "", int(lo), int(hi))
-            self._add(w, expand=True)
+            w = gui.slider(self._container(), "", int(lo), int(hi))
+            self._add(w, expand=True, proportion=0)
             self._face(w, "slider")
             return i
 
         if name == "progress":
             val, i = self._take_arg(i + 1, 0)
-            w = gui.progress(self._ensure_window(), int(val))
+            w = gui.progress(self._container(), int(val))
             self._add(w)
             self._face(w, "progress")
             return i
@@ -411,6 +437,12 @@ class _View:
             arg, i = self._take_arg(i + 1)
             if isinstance(arg, Pair):
                 self._kind_fn(self.last_kind, "size")(self.last_widget, arg.x, arg.y)
+            elif isinstance(arg, int) and not isinstance(arg, bool):
+                h, i = self._take_arg(i, None, want=(int,))
+                if not isinstance(h, int) or isinstance(h, bool):
+                    raise RebolError("view: size expects a pair like 200x30 "
+                                     "or two integers")
+                self._kind_fn(self.last_kind, "size")(self.last_widget, arg, h)
             else:
                 raise RebolError("view: size expects a pair like 200x30")
             return i
@@ -505,7 +537,7 @@ class _View:
             mod = _side_module("richtext")
             arg, i = self._take_arg(i + 1, "")
             default = arg if isinstance(arg, str) else ""
-            w = mod.richtext(self._ensure_window(), "", default)
+            w = mod.richtext(self._container(), "", default)
             self._add(w, expand=True)
             self._face(w, "richtext")
             return i
@@ -514,7 +546,7 @@ class _View:
             mod = _side_module("sheets")
             size, i = self._take_arg(i + 1, None, want=(Pair,))
             rows, cols = (size.x, size.y) if isinstance(size, Pair) else (10, 5)
-            w = mod.datagrid(self._ensure_window(), rows, cols)
+            w = mod.datagrid(self._container(), rows, cols)
             self._add(w, expand=True)
             self._face(w, "datagrid")
             return i

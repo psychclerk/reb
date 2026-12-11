@@ -460,12 +460,12 @@ def _set_size(w, width, height):
 
 
 def _apply_system_background(w):
-    """Match the platform's default window background so app surfaces"""
-    """look like ordinary native windows (e.g. light on Windows)."""
+    """Use the classic Windows grey dialog background (SYS_COLOUR_BTNFACE)"""
+    """so app surfaces match native form windows instead of plain white."""
     try:
         if isinstance(w, wx.Window) and _is_alive(w):
             _safe(w.SetBackgroundColour,
-                  wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW))
+                  wx.SystemSettings.GetColour(wx.SYS_COLOUR_BTNFACE))
     except Exception:
         pass
 

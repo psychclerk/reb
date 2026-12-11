@@ -172,3 +172,92 @@ def test_view_menu_requires_items_block(fake_gui):
     ctx = make_global_context()
     with pytest.raises(RebolError):
         run_ctx(ctx, 'view [ window "M" menu "File" ]')
+
+
+def _adds(fake_gui):
+    return [c for c in fake_gui.calls if c[0] == "layout_add"]
+
+
+def test_view_panel_container_and_below_returns_to_window(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "P" 400x300
+    panel
+    text "inside"
+    below
+    text "after"
+]
+""")
+    win = fake_gui.widgets[0]
+    pnl = next(w for w in fake_gui.widgets if w["kind"] == "panel")
+    win_sizer = {"kind": "vbox", "parent": win}
+    panel_sizer = {"kind": "vbox", "parent": pnl}
+    adds = _adds(fake_gui)
+    assert ("layout_add", win_sizer, pnl, 5, True, 1) in adds
+    # the label inside the panel is parented to the panel, not the frame
+    assert ("label", pnl, "inside") in fake_gui.calls
+    inside = [c for c in adds if c[2]["kind"] == "label"][0]
+    assert inside[1] == panel_sizer
+    # `below` must escape the panel back to the window sizer
+    assert ("label", win, "after") in fake_gui.calls
+    after = [c for c in adds if c[2]["kind"] == "label"][1]
+    assert after[1] == win_sizer
+
+
+def test_view_across_row_and_return_pops(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "R"
+    across
+    button "A"
+    button "B"
+    return
+    text "under"
+]
+""")
+    win_sizer = {"kind": "vbox", "parent": fake_gui.widgets[0]}
+    row = [c for c in _adds(fake_gui) if c[2]["kind"] == "hbox"][0]
+    assert row[1] == win_sizer
+    btn_adds = [c for c in _adds(fake_gui) if c[2]["kind"] == "button"]
+    assert len(btn_adds) == 2 and all(c[1] is row[2] for c in btn_adds)
+    under = [c for c in _adds(fake_gui) if c[2]["kind"] == "label"][0]
+    assert under[1] == win_sizer
+
+
+def test_view_window_size_two_ints(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "S" 500 400
+    text "hi"
+]
+""")
+    win = fake_gui.widgets[0]
+    assert win["args"] == ("S", 500, 400)
+
+
+def test_view_entry_does_not_stretch_vertically(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "E"
+    name: field "x"
+]
+""")
+    win_sizer = {"kind": "vbox", "parent": fake_gui.widgets[0]}
+    add = [c for c in _adds(fake_gui) if c[2]["kind"] == "entry"][0]
+    assert add[1] == win_sizer and add[3:] == (5, True, 0)
+
+
+def test_view_size_two_ints(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "Z"
+    entry "" size 200 40
+]
+""")
+    ent = next(w for w in fake_gui.widgets if w["kind"] == "entry")
+    assert ("entry_size", ent, 200, 40) in fake_gui.calls
