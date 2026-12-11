@@ -364,6 +364,24 @@ class Evaluator:
                     val, i = self.eval_operand(block, i, ctx)
                     val, i = self.maybe_infix(val, block, i, ctx)
                     args.append(val)
+            elif has_optional:
+                # explicit values (parens, literals) bind to the optional
+                # positional parameters in order, e.g.
+                # conn/execute "..." (reduce [x]) or window "T" 360 220
+                n_opt = sum(
+                    1 for p in sig.parameters.values()
+                    if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                  inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                    and p.default is not inspect.Parameter.empty)
+                while len(args) < required + n_opt and i < len(block):
+                    nxt = block[i]
+                    t = type(nxt)
+                    if t is Paren or t in (str, int, float, Pair):
+                        val, i = self.eval_operand(block, i, ctx)
+                        val, i = self.maybe_infix(val, block, i, ctx)
+                        args.append(val)
+                    else:
+                        break
             elif required == 0:
                 takes_operand = type(nxt) is not Word and type(nxt) is not SetWord \
                     and type(nxt) is not SetPath
@@ -371,11 +389,6 @@ class Evaluator:
                     val, i = self.eval_operand(block, i, ctx)
                     val, i = self.maybe_infix(val, block, i, ctx)
                     args.append(val)
-            elif has_optional and type(nxt) is Paren:
-                # explicit paren argument binds to the first optional
-                # positional parameter, e.g. conn/execute "..." (reduce [x])
-                val, i = self.eval_operand(block, i, ctx)
-                args.append(val)
         return args, i
 
     def call_rebol_value(self, value, block, i, ctx, site):

@@ -136,3 +136,39 @@ view [
     do [ x: 5  x/text: "red" ]
 ]
 """)
+
+
+def test_view_menu_and_statusbar(fake_gui, capsys):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "Menus"
+    file-menu: menu "File" [
+        item "New" [ print "new" ]
+        separator
+        submenu "Recent" [ item "a.reb" [ print "a" ] ]
+        item "Exit" [ quit ]
+    ]
+    sb: statusbar 2
+]
+""")
+    names = [c[0] for c in fake_gui.calls]
+    assert "menubar" in names and "menubar_add" in names
+    assert names.count("menu_add") == 3  # New, a.reb (submenu), Exit
+    assert "menu_add_separator" in names and "menu_add_submenu" in names
+    assert "statusbar" in names
+    # set-word binds the menu and the statusbar
+    menus = [w for w in fake_gui.widgets if w["kind"] == "menubar_add"]
+    assert ctx.get("file-menu") is menus[0]
+    # item callback runs through the evaluator in the script context
+    fake_gui.menu_callbacks[(id(menus[0]), "New")]()
+    assert "new" in capsys.readouterr().out
+    exit_cb = fake_gui.menu_callbacks[(id(menus[0]), "Exit")]
+    exit_cb()
+    assert ("quit",) in fake_gui.calls
+
+
+def test_view_menu_requires_items_block(fake_gui):
+    ctx = make_global_context()
+    with pytest.raises(RebolError):
+        run_ctx(ctx, 'view [ window "M" menu "File" ]')

@@ -459,6 +459,17 @@ def _set_size(w, width, height):
     _safe(w.SetMinSize, wx.Size(ww, hh))
 
 
+def _apply_system_background(w):
+    """Match the platform's default window background so app surfaces"""
+    """look like ordinary native windows (e.g. light on Windows)."""
+    try:
+        if isinstance(w, wx.Window) and _is_alive(w):
+            _safe(w.SetBackgroundColour,
+                  wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW))
+    except Exception:
+        pass
+
+
 def _set_bg(w, color_str):
     c = _to_wx_color(color_str)
     if isinstance(w, wx.Window) and c and _is_alive(w):
@@ -890,6 +901,7 @@ def window(title="PyLua GUI", width=800, height=600):
                      style=wx.DEFAULT_FRAME_STYLE)
     _main_window = frame
     _registry.register("window", frame)
+    _apply_system_background(frame)
     frame.Show()
     return frame
 
@@ -2884,6 +2896,7 @@ def canvas_on_double_click(cv, callback):
 def panel(parent):
     w = wx.Panel(parent)
     _registry.register("panel", w)
+    _apply_system_background(w)
     return w
 
 

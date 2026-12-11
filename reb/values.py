@@ -132,14 +132,12 @@ class RebolFunction:
         self.ctx = ctx
 
     def __call__(self, *args):
-        if len(args) != len(self.params):
-            raise TypeError(
-                f"{self.name or 'function'} expects {len(self.params)} "
-                f"argument(s), got {len(args)}")
+        # lenient on purpose: gui callbacks invoke functions with an event
+        # argument (or none); missing args bind none, extras are dropped
         from .evaluator import Context, Evaluator
         local = Context(parent=self.ctx)
-        for name, arg in zip(self.params, args):
-            local.define(name, arg)
+        for idx, name in enumerate(self.params):
+            local.define(name, args[idx] if idx < len(args) else NONE)
         for name in self.locals:
             local.define(name, NONE)
         try:

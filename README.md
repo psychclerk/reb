@@ -18,6 +18,7 @@ wxPython GUI library (`pylua_gui.py`):
 python reb.py examples/hello.reb
 python reb.py examples/numpy.reb          # needs numpy + pandas
 python reb.py examples/todo.reb           # sqlite3 + VID todo app (wxPython)
+python reb.py examples/todo-pro.reb       # menus, child windows, status bar (wxPython)
 python reb.py examples/gui-demo.reb       # needs wxPython (pip install wxPython)
 python reb.py -e 'Rebol [] print 2 + 3'
 python -m pytest tests/                   # test suite, headless (GUI tested via a mock)
@@ -160,6 +161,8 @@ view [
 | `size 200x30` `color "red"` `bg "#eee"` `tooltip "..."` | attributes on the last widget |
 | `data [...]` | set table rows or dropdown items |
 | `do [...]` | run a block after layout, before the event loop starts |
+| `menu "File" [...]` | menu bar: `item "Label" [...]`, `separator`, `submenu "T" [...]` |
+| `statusbar 2` | status bar with N fields (`sb: statusbar 2`, then `statusbar_set_text`) |
 | `on-click [...]` `on-change [...]` `on-select [...]` `on-enter [...]` | event blocks |
 | `word:` before a widget | binds the widget into the script context (e.g. `name: field`) |
 | `quit` | exit the event loop |
@@ -206,6 +209,19 @@ for Python objects.
 
 Everything inside event blocks is the full dialect **plus Python**: imported
 modules are usable directly in callbacks.
+
+Window and panel surfaces use the platform's default window background
+(`wx.SYS_COLOUR_WINDOW`), so apps match native windows on Windows (light in
+light mode, dark when the system uses dark mode) instead of wx's raw default.
+
+Beyond the VID words, every `pylua_gui` function is a plain word, which is
+how scripts do the full GUI lifecycle: child windows (`window "T" 360 220`,
+`window_close`, `window_show`, `window_on_close`), dialogs (`message`,
+`confirm`, `ask_input`), toolbars and status bars. Pass reb functions as
+callbacks with `(...)` -- `(func [] [ ... ])`; gui callbacks may be declared
+as `func []` or `func [evt]` (missing args bind `none`, extras are dropped).
+See `examples/todo-pro.reb` for menus, a child details window with
+open/close/reopen lifecycle, a status bar and a confirm dialog.
 
 `view` blocks until the window is closed (it runs `pylua_gui.mainloop()`);
 closing the window or pressing a button wired to `quit` returns control to

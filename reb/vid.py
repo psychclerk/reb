@@ -148,6 +148,7 @@ class _View:
         self.pending_name = None
         self.last_widget = None
         self.last_kind = None
+        self.menubar = None
         self.post = []
 
     # ---------- helpers ----------
@@ -162,11 +163,14 @@ class _View:
         return self.win
 
     def _take_arg(self, i, default=None, want=None):
+        return self._take_from(self.block, i, default, want)
+
+    def _take_from(self, block, i, default=None, want=None):
         # `i` is the position right after whatever the caller has already
         # consumed. Returns (value-or-default, next index); when no argument
         # is taken the index is unchanged.
-        if i < len(self.block):
-            v = self.block[i]
+        if i < len(block):
+            v = block[i]
             if not isinstance(v, SetWord):
                 if want is None or isinstance(v, want):
                     if isinstance(v, Word):
@@ -423,11 +427,68 @@ class _View:
             getattr(gui, f"{kind}_{attr}")(self.last_widget, cb)
             return i
 
+        if name == "menu":
+            self._ensure_window()
+            title, i = self._take_arg(i + 1, "", want=(str,))
+            body, i = self._take_arg(i, None, want=(Block,))
+            if not isinstance(body, Block):
+                raise RebolError("view: menu expects a title string and a "
+                                 "block of items")
+            if self.menubar is None:
+                self.menubar = gui.menubar(self.win)
+            mnu = gui.menubar_add(self.menubar, str(title))
+            self._bind(mnu)
+            if mnu is not None:
+                self._walk_menu(mnu, body)
+            return i
+
+        if name == "statusbar":
+            self._ensure_window()
+            fields, i = self._take_arg(i + 1, 1, want=(int,))
+            sb = gui.statusbar(self.win, int(fields))
+            self._bind(sb)
+            return i
+
         if name == "quit":
             gui.quit()
             return i + 1
 
         raise RebolError(f"view: unknown word '{name}'")
+
+    def _walk_menu(self, mnu, body):
+        i = 0
+        n = len(body)
+        while i < n:
+            v = body[i]
+            if isinstance(v, SetWord):
+                i += 1
+                continue
+            if not isinstance(v, Word):
+                raise RebolError(f"view: unexpected menu item {v!r}")
+            name = v.name
+            if name == "separator":
+                self.gui.menu_add_separator(mnu)
+                i += 1
+            elif name in ("item", "menu-item"):
+                label, i = self._take_from(body, i + 1, "", want=(str,))
+                action, i = self._take_from(body, i, None, want=(Block,))
+                cb = None
+                if isinstance(action, Block):
+                    b, c = action, self.ctx
+                    cb = lambda _w=None, _b=b, _c=c: _c.eval_ref.do_block(_b, _c)
+                self.gui.menu_add(mnu, str(label), cb)
+            elif name == "submenu":
+                title, i = self._take_from(body, i + 1, "", want=(str,))
+                sub_body, i = self._take_from(body, i, None, want=(Block,))
+                if not isinstance(sub_body, Block):
+                    raise RebolError("view: submenu expects a title and a "
+                                     "block of items")
+                sub = self.gui.menu_add_submenu(mnu, str(title))
+                if sub is not None:
+                    self._walk_menu(sub, sub_body)
+            else:
+                raise RebolError(f"view: unknown menu word '{name}' "
+                                 "(use item, separator, submenu)")
 
     def _require_widget(self, word_name):
         if self.last_widget is None:
