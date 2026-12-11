@@ -1,0 +1,177 @@
+"""Tests for the --jit compiler (reb/compiler.py + reb/jitrt.py)."""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
+from reb.compiler import cache_path, run_jit
+from reb.natives import run_source
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+MIXED = '''Rebol []
+
+square: func [x] [
+    return x * x
+]
+
+total: 0
+i: 0
+while [i < 2000] [
+    i: i + 1
+    total: total + (i * 2)
+]
+
+sum: 0
+foreach n [1 2 3 4 5] [
+    sum: sum + n
+]
+
+repeat k 3 [
+    print rejoin ["k=" k]
+]
+
+either sum > 10 [
+    print "big"
+] [
+    print "small"
+]
+
+d: dict [a 1 b 2]
+d/a: 42
+print d/a
+print square 7
+
+items: append copy [] "x"
+print length? items
+print total
+print sum
+'''
+
+
+def _run_interpreted(source):
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        run_source(source, filename="<test>")
+    return buf.getvalue()
+
+
+def _run_jit(tmp_path, source, name="s.reb"):
+    import io
+    import contextlib
+    path = tmp_path / name
+    path.write_text(source, encoding="utf-8")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        run_jit(str(path))
+    return buf.getvalue()
+
+
+def test_jit_matches_interpreter(tmp_path):
+    expected = _run_interpreted(MIXED)
+    got = _run_jit(tmp_path, MIXED)
+    assert got == expected
+    assert "4002000" in got
+
+
+def test_jit_compiles_hot_path_and_caches(tmp_path):
+    _run_jit(tmp_path, MIXED)
+    cache = cache_path(str(tmp_path / "s.reb"))
+    assert os.path.isfile(cache)
+    with open(cache, encoding="utf-8") as f:
+        text = f.read()
+    assert text.startswith("# reb-jit v")
+    assert "__rt.op" in text
+    assert "while __rt.T(" in text
+    assert "__rt.make_func" in text
+
+
+def test_jit_cache_reused_until_source_changes(tmp_path):
+    _run_jit(tmp_path, MIXED)
+    cache = cache_path(str(tmp_path / "s.reb"))
+    before = os.stat(cache).st_mtime_ns
+    time.sleep(0.01)
+    _run_jit(tmp_path, MIXED)
+    assert os.stat(cache).st_mtime_ns == before
+    changed = MIXED.replace("print square 7", "print square 9")
+    got = _run_jit(tmp_path, changed)
+    assert "81" in got
+    assert os.stat(cache).st_mtime_ns != before
+
+
+def test_jit_user_function_is_lenient_like_rebol_function(tmp_path):
+    got = _run_jit(tmp_path, MIXED)
+    assert "49" in got
+    from reb import jitrt
+    from reb.values import NONE
+    seen = {}
+    def fn(local):
+        seen["x"] = jitrt.g(local, "x")
+        return jitrt.g(local, "x")
+    closure = jitrt.make_func(None, ["x"], fn, [])
+    assert closure(5) == 5
+    assert closure() is NONE
+    closure(1, 2, 3)
+    assert seen["x"] == 1
+    import inspect
+    assert str(inspect.signature(closure)) == "(x)"
+
+
+def test_jit_pylua_import_precompiled(tmp_path):
+    (tmp_path / "mathx.pylua").write_text(
+        "def double(v)\n    return v * 2\nend\n", encoding="utf-8")
+    script = 'Rebol []\nm: import "mathx"\nprint m/double 21\n'
+    got = _run_jit(tmp_path, script, name="use.reb")
+    assert got.strip().endswith("42")
+    assert (tmp_path / "mathx.py").is_file()
+    cached = _run_jit(tmp_path, script, name="use.reb")
+    assert cached.strip().endswith("42")
+
+
+def test_jit_fallback_after_user_call_statement(tmp_path):
+    script = '''Rebol []
+times: func [n] [
+    out: copy []
+    repeat i n [
+        append out i
+    ]
+    return out
+]
+r: times 3
+print r
+print "after"
+'''
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+
+
+def test_jit_cli_flag(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    shutil.copy(os.path.join(REPO, "examples", "hello.reb"), sub / "hello.reb")
+    proc = subprocess.run(
+        [sys.executable, os.path.join(REPO, "reb.py"), "--jit", "sub/hello.reb"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert "Hello from the reb dialect!" in proc.stdout
+    assert (sub / "hello.jit.py").is_file()
+
+
+def test_jit_cli_matches_interpreted_output(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    shutil.copy(os.path.join(REPO, "examples", "hello.reb"), sub / "hello.reb")
+    plain = subprocess.run(
+        [sys.executable, os.path.join(REPO, "reb.py"), "sub/hello.reb"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    jitted = subprocess.run(
+        [sys.executable, os.path.join(REPO, "reb.py"), "--jit", "sub/hello.reb"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert jitted.stdout == plain.stdout
+    assert jitted.returncode == plain.returncode == 0

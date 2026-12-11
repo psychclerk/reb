@@ -258,6 +258,37 @@ becomes a plain word in the dialect:
   `compile_pylua_to_py source output` and `compile_to_native source`.
   CLI form: `python pyluacompiler.py script.pylua [output.py]`.
 
+## JIT compilation (`--jit`)
+
+```sh
+python reb.py --jit examples/hello.reb
+```
+
+`--jit` compiles the script to Python before running it:
+
+- set-words, arithmetic (reb's left-associative infix), `if`/`either`,
+  `foreach`/`repeat`/`loop`/`while` and reb `func` definitions become real
+  Python control flow and closures,
+- natives with static arity (`print`, `rejoin`, `append`, `import`,
+  `view`, ...) become direct runtime calls,
+- everything the static compiler cannot prove - calls to script-defined
+  functions or Python callables with arguments (dynamic arity), paths
+  followed by arguments - falls back to the normal interpreter for the
+  remainder of that block, so a compiled run is always semantically
+  identical to the interpreted one.
+
+The generated source is cached as `<script>.jit.py` next to the script
+(and regenerated automatically when the source changes), so you can read
+what was compiled. Hot numeric/loop code typically runs 2-3x faster;
+GUI scripts compile their top level and run widget callbacks through the
+interpreter as before.
+
+`--jit` also uses `pyluacompiler`: when a script does `import foo` and a
+`foo.pylua` source exists next to the script (and no `foo` Python module
+is installed), it is transpiled once to native `foo.py` via
+`pyluacompiler.compile_pylua_to_py`, so the import runs as compiled
+Python.
+
 ## Architecture
 
 ```
@@ -272,6 +303,10 @@ reb/
                 Python callables invoked via signature introspection
   natives.py    native words (control flow, series, strings, import, view...)
   vid.py        the view dialect walker over pylua_gui
+  compiler.py   --jit: compiles reb statements to Python (static subset,
+                interpreter fallback for the rest) + .jit.py cache
+  jitrt.py      runtime helpers for JIT-compiled code (word access with
+                Context semantics, operators, control-flow fallbacks)
 reb.py          CLI runner
 pylua.py        PyLua interpreter (patched: `import foo.reb` support)
 pylua_gui.py    the wxPython GUI library (unchanged), used by vid.py

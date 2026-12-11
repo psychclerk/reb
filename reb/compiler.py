@@ -1,0 +1,617 @@
+"""Static compiler for the reb dialect (--jit).
+
+Compiles a reb script into straight Python code that drives the reb
+runtime through reb.jitrt:
+
+- set-words / set-paths, literals, arithmetic and comparisons (reb's
+  left-associative infix is preserved via ``__rt.op``),
+- control flow (``if``, ``either``, ``foreach``, ``repeat``, ``loop``,
+  ``while``) becomes real Python control flow,
+- ``name: func [spec] [body]`` becomes a Python closure,
+- natives with static arity (print, rejoin, append, import, view, ...)
+  become ``__rt.call(ctx, name, [...])``.
+
+Anything the static compiler cannot prove - calls to script-defined
+functions or Python callables with arguments (dynamic arity), paths
+followed by arguments, multi-statement parens - falls back to the
+normal interpreter for the remainder of the enclosing block, so a
+compiled script is always semantically identical to the interpreted
+one. `run_jit` caches the generated source as ``<script>.jit.py`` next
+to the script and pre-compiles imported ``.pylua`` modules to native
+Python with pyluacompiler.
+"""
+import builtins
+import hashlib
+import importlib.util
+import os
+import sys
+
+from . import jitrt as _rt
+from . import natives as _natives
+from .evaluator import Native, _OPERATORS
+from .lexer import lex
+from .values import (
+    Block, GetWord, LitWord, NONE, Pair, Paren, Path, RebolError, SetPath,
+    SetWord, Word,
+)
+
+JIT_VERSION = 1
+
+
+class _Unsupported(Exception):
+    """Raised when a construct has no static compilation."""
+
+
+def _native_table():
+    table = {}
+    for obj in vars(_natives).values():
+        if isinstance(obj, Native):
+            table[obj.name] = obj
+    return table
+
+
+class Compiler:
+    def __init__(self):
+        self.natives = _native_table()
+        self.operators = set(_OPERATORS)
+        self.tmp = 0
+
+    # ---------- program ----------
+
+    def compile_program(self, body):
+        lines = []
+        self.compile_block_into(lines, list(body), "    ", in_func=False,
+                                in_loop=False, track_last=False)
+        src = ["def __jit(__ctx):"]
+        src.extend(lines if lines else ["    pass"])
+        return "\n".join(src) + "\n"
+
+    # ---------- statements ----------
+
+    def compile_block_into(self, lines, items, pad, in_func, in_loop,
+                           track_last):
+        i = 0
+        n = len(items)
+        while i < n:
+            start = i
+            try:
+                i = self.compile_stmt(lines, items, i, pad, in_func, in_loop,
+                                      track_last)
+            except _Unsupported:
+                rest = self.lit_block(items[start:])
+                self._emit(lines, pad, track_last,
+                           f"__rt.dob(__ctx, {rest})")
+                return
+        return
+
+    def _emit(self, lines, pad, track_last, expr):
+        lines.append(f"{pad}__last = {expr}" if track_last
+                     else f"{pad}{expr}")
+
+    def compile_stmt(self, lines, items, i, pad, in_func, in_loop,
+                     track_last):
+        v = items[i]
+        t = type(v)
+        if t is SetWord:
+            return self.compile_setword(lines, items, i, pad, in_func,
+                                        in_loop, track_last)
+        if t is SetPath:
+            if i + 1 >= len(items):
+                raise _Unsupported()
+            code, j = self.compile_expr(items, i + 1, in_func, in_loop)
+            self._emit(lines, pad, track_last,
+                       f"__rt.setpath(__ctx, {self.lit(v)}, {code})")
+            return j
+        if t is Word:
+            name = v.name
+            if name in self.operators:
+                raise _Unsupported()
+            if name == "if":
+                return self.compile_if(lines, items, i, pad, in_func,
+                                       in_loop, track_last)
+            if name == "either":
+                return self.compile_either(lines, items, i, pad, in_func,
+                                           in_loop, track_last)
+            if name == "foreach":
+                return self.compile_foreach(lines, items, i, pad, in_func,
+                                            in_loop, track_last)
+            if name == "repeat":
+                return self.compile_repeat(lines, items, i, pad, in_func,
+                                           in_loop, track_last)
+            if name == "loop":
+                return self.compile_loop(lines, items, i, pad, in_func,
+                                         in_loop, track_last)
+            if name == "while":
+                return self.compile_while(lines, items, i, pad, in_func,
+                                          in_loop, track_last)
+            if name == "break" and in_loop:
+                lines.append(f"{pad}raise __rt.BreakSignal()")
+                return i + 1
+            if name == "return" and in_func:
+                if i + 1 >= len(items):
+                    raise _Unsupported()
+                code, j = self.compile_expr(items, i + 1, in_func, in_loop)
+                lines.append(f"{pad}return {code}")
+                return j
+            code, j = self.compile_expr(items, i, in_func, in_loop)
+            self._emit(lines, pad, track_last, code)
+            return j
+        code, j = self.compile_expr(items, i, in_func, in_loop)
+        self._emit(lines, pad, track_last, code)
+        return j
+
+    def compile_setword(self, lines, items, i, pad, in_func, in_loop,
+                        track_last):
+        name = items[i].name
+        if i + 1 >= len(items):
+            raise _Unsupported()
+        nxt = items[i + 1]
+        if type(nxt) is Word and nxt.name in ("func", "function", "has") \
+                and i + 3 < len(items) \
+                and type(items[i + 2]) is Block and type(items[i + 3]) is Block:
+            try:
+                return self.compile_func_def(
+                    lines, items[i + 2], items[i + 3], name, pad, track_last,
+                    i + 4)
+            except _Unsupported:
+                pass
+        elif type(nxt) is Word and nxt.name == "does" \
+                and i + 2 < len(items) and type(items[i + 2]) is Block:
+            try:
+                return self.compile_func_def(
+                    lines, Block(), items[i + 2], name, pad, track_last,
+                    i + 3)
+            except _Unsupported:
+                pass
+        code, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        self._emit(lines, pad, track_last,
+                   f"__rt.s(__ctx, {name!r}, {code})")
+        return j
+
+    def compile_func_def(self, lines, spec, body, name, pad, track_last,
+                         next_i):
+        params, locals_ = self.func_spec(spec)
+        self.tmp += 1
+        fname = f"__fn{self.tmp}"
+        inner = [f"{pad}    __last = __rt.NONE"]
+        self.compile_block_into(inner, list(body), pad + "    ",
+                                in_func=True, in_loop=False, track_last=True)
+        lines.append(f"{pad}def {fname}(__ctx):")
+        lines.extend(inner)
+        lines.append(f"{pad}    return __last")
+        self._emit(lines, pad, track_last,
+                   f"__rt.s(__ctx, {name!r}, "
+                   f"__rt.make_func(__ctx, {params!r}, {fname}, {locals_!r}))")
+        return next_i
+
+    def func_spec(self, spec):
+        params, locals_ = [], []
+        in_locals = False
+        for item in spec:
+            if isinstance(item, str):
+                continue
+            if isinstance(item, Word):
+                if item.name in ("/local", "local"):
+                    in_locals = True
+                    continue
+                if item.name.startswith("/"):
+                    continue
+                (locals_ if in_locals else params).append(item.name)
+            elif isinstance(item, LitWord):
+                (locals_ if in_locals else params).append(item.name)
+            elif isinstance(item, (Block, Paren)):
+                continue
+            else:
+                raise _Unsupported()
+        return params, locals_
+
+    # ---------- control flow ----------
+
+    def _body_lines(self, body, pad, in_func, in_loop, track_last):
+        inner = []
+        self.compile_block_into(inner, list(body), pad, in_func, in_loop,
+                                track_last)
+        return inner
+
+    def compile_if(self, lines, items, i, pad, in_func, in_loop, track_last):
+        if i + 2 >= len(items):
+            raise _Unsupported()
+        cond, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        if j >= len(items):
+            raise _Unsupported()
+        body = items[j]
+        if type(body) is not Block:
+            self._emit(lines, pad, track_last,
+                       f"__rt.call(__ctx, 'if', [{cond}, "
+                       f"__rt.ev(__ctx, {self.lit(body)})])")
+            return j + 1
+        if track_last:
+            lines.append(f"{pad}__last = __rt.NONE")
+        lines.append(f"{pad}if __rt.T({cond}):")
+        inner = self._body_lines(body, pad + "    ", in_func, in_loop,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        return j + 1
+
+    def compile_either(self, lines, items, i, pad, in_func, in_loop,
+                       track_last):
+        if i + 3 >= len(items):
+            raise _Unsupported()
+        cond, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        if j + 1 >= len(items):
+            raise _Unsupported()
+        b1, b2 = items[j], items[j + 1]
+        if type(b1) is not Block or type(b2) is not Block:
+            self._emit(lines, pad, track_last,
+                       f"__rt.call(__ctx, 'either', [{cond}, "
+                       f"__rt.ev(__ctx, {self.lit(b1)}), "
+                       f"__rt.ev(__ctx, {self.lit(b2)})])")
+            return j + 2
+        if track_last:
+            lines.append(f"{pad}__last = __rt.NONE")
+        lines.append(f"{pad}if __rt.T({cond}):")
+        inner = self._body_lines(b1, pad + "    ", in_func, in_loop,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        lines.append(f"{pad}else:")
+        inner = self._body_lines(b2, pad + "    ", in_func, in_loop,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        return j + 2
+
+    def compile_foreach(self, lines, items, i, pad, in_func, in_loop,
+                        track_last):
+        if i + 3 >= len(items):
+            raise _Unsupported()
+        w = items[i + 1]
+        if type(w) is not Word or w.name in self.operators:
+            raise _Unsupported()
+        series, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        if j >= len(items):
+            raise _Unsupported()
+        body = items[j]
+        if type(body) is not Block:
+            self._emit(lines, pad, track_last,
+                       f"__rt.call(__ctx, 'foreach', [{self.lit(w)}, "
+                       f"{series}, __rt.ev(__ctx, {self.lit(body)})])")
+            return j + 1
+        self.tmp += 1
+        it = f"__it{self.tmp}"
+        lines.append(f"{pad}for {it} in __rt.items({series}):")
+        lines.append(f"{pad}    __rt.s(__ctx, {w.name!r}, {it})")
+        if track_last:
+            lines.append(f"{pad}    __last = __rt.NONE")
+        inner = self._body_lines(body, pad + "    ", in_func, True,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        return j + 1
+
+    def compile_repeat(self, lines, items, i, pad, in_func, in_loop,
+                       track_last):
+        if i + 3 >= len(items):
+            raise _Unsupported()
+        w = items[i + 1]
+        if type(w) is not Word or w.name in self.operators:
+            raise _Unsupported()
+        count, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        if j >= len(items):
+            raise _Unsupported()
+        body = items[j]
+        if type(body) is not Block:
+            self._emit(lines, pad, track_last,
+                       f"__rt.call(__ctx, 'repeat', [{self.lit(w)}, "
+                       f"{count}, __rt.ev(__ctx, {self.lit(body)})])")
+            return j + 1
+        self.tmp += 1
+        it = f"__it{self.tmp}"
+        lines.append(f"{pad}for {it} in range(1, int({count}) + 1):")
+        lines.append(f"{pad}    __rt.s(__ctx, {w.name!r}, {it})")
+        if track_last:
+            lines.append(f"{pad}    __last = __rt.NONE")
+        inner = self._body_lines(body, pad + "    ", in_func, True,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        return j + 1
+
+    def compile_loop(self, lines, items, i, pad, in_func, in_loop,
+                     track_last):
+        if i + 2 >= len(items):
+            raise _Unsupported()
+        count, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        if j >= len(items):
+            raise _Unsupported()
+        body = items[j]
+        if type(body) is not Block:
+            self._emit(lines, pad, track_last,
+                       f"__rt.call(__ctx, 'loop', [{count}, "
+                       f"__rt.ev(__ctx, {self.lit(body)})])")
+            return j + 1
+        self.tmp += 1
+        it = f"__it{self.tmp}"
+        lines.append(f"{pad}for {it} in range(int({count})):")
+        if track_last:
+            lines.append(f"{pad}    __last = __rt.NONE")
+        inner = self._body_lines(body, pad + "    ", in_func, True,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        return j + 1
+
+    def compile_while(self, lines, items, i, pad, in_func, in_loop,
+                      track_last):
+        if i + 2 >= len(items):
+            raise _Unsupported()
+        cond_blk = items[i + 1]
+        if type(cond_blk) is not Block:
+            raise _Unsupported()
+        try:
+            cond, ci = self.compile_expr(list(cond_blk), 0, in_func, in_loop)
+            if ci != len(cond_blk):
+                raise _Unsupported()
+        except _Unsupported:
+            cond = f"__rt.dob(__ctx, {self.lit(cond_blk)})"
+        body = items[i + 2]
+        if type(body) is not Block:
+            raise _Unsupported()
+        if track_last:
+            lines.append(f"{pad}__last = __rt.NONE")
+        lines.append(f"{pad}while __rt.T({cond}):")
+        inner = self._body_lines(body, pad + "    ", in_func, True,
+                                 track_last)
+        lines.extend(inner if inner else [pad + "    pass"])
+        if track_last:
+            lines.append(f"{pad}__last = __rt.NONE")
+        return i + 3
+
+    # ---------- expressions ----------
+
+    def compile_expr(self, items, i, in_func, in_loop):
+        code, i = self.compile_operand(items, i, in_func, in_loop)
+        while i < len(items):
+            v = items[i]
+            if type(v) is Word and v.name in self.operators:
+                rhs, i = self.compile_operand(items, i + 1, in_func, in_loop)
+                code = f"__rt.op({v.name!r}, {code}, {rhs})"
+            else:
+                break
+        return code, i
+
+    def _consumable_after(self, items, i):
+        """Could the item at i be consumed as a call argument? Conservative:
+        anything except a statement boundary counts, which routes every
+        user-callable-with-arguments to the interpreter."""
+        if i >= len(items):
+            return False
+        v = items[i]
+        t = type(v)
+        if t in (SetWord, SetPath):
+            return False
+        if t is Word and v.name in self.operators:
+            return False
+        return True
+
+    def compile_operand(self, items, i, in_func, in_loop):
+        if i >= len(items):
+            raise _Unsupported()
+        v = items[i]
+        t = type(v)
+        if t is Word:
+            name = v.name
+            if name in self.operators:
+                raise _Unsupported()
+            if name == "none":
+                return "__rt.NONE", i + 1
+            if name == "true":
+                return "True", i + 1
+            if name == "false":
+                return "False", i + 1
+            nat = self.natives.get(name)
+            if nat is not None:
+                args = []
+                j = i + 1
+                for idx in range(nat.arity):
+                    if j >= len(items):
+                        raise _Unsupported()
+                    if idx in nat.literal:
+                        args.append(self.lit(items[j]))
+                        j += 1
+                    else:
+                        acode, j = self.compile_expr(items, j, in_func,
+                                                     in_loop)
+                        args.append(acode)
+                return f"__rt.call(__ctx, {name!r}, [{', '.join(args)}])", j
+            if self._consumable_after(items, i + 1):
+                raise _Unsupported()
+            return f"__rt.wexpr(__ctx, {name!r})", i + 1
+        if t is Path:
+            if self._consumable_after(items, i + 1):
+                raise _Unsupported()
+            return f"__rt.pexpr(__ctx, {self.lit(v)})", i + 1
+        if t is GetWord:
+            return f"__rt.g(__ctx, {v.name!r})", i + 1
+        if t is LitWord:
+            return f"__rt.W({v.name!r})", i + 1
+        if t is Paren:
+            code, ci = self.compile_expr(list(v), 0, in_func, in_loop)
+            if ci != len(v):
+                raise _Unsupported()
+            return f"({code})", i + 1
+        if t is SetPath:
+            raise _Unsupported()
+        if t is Block:
+            return self.lit(v), i + 1
+        if isinstance(v, bool):
+            return repr(v), i + 1
+        if isinstance(v, (int, float, str)):
+            return repr(v), i + 1
+        if v is NONE:
+            return "__rt.NONE", i + 1
+        raise _Unsupported()
+
+    # ---------- raw value literals ----------
+
+    def lit(self, v):
+        t = type(v)
+        if t is Block:
+            return self.lit_block(v)
+        if t is Paren:
+            return "__rt.PL([" + ", ".join(self.lit(x) for x in v) + "])"
+        if t is Word:
+            return f"__rt.W({v.name!r})"
+        if t is SetWord:
+            return f"__rt.SW({v.name!r})"
+        if t is GetWord:
+            return f"__rt.GW({v.name!r})"
+        if t is LitWord:
+            return f"__rt.LW({v.name!r})"
+        if t is Path:
+            segs = ", ".join(self.lit(s) for s in v.segments)
+            return f"__rt.PA([{segs}])"
+        if t is SetPath:
+            segs = ", ".join(self.lit(s) for s in v.segments)
+            return f"__rt.SPA([{segs}])"
+        if t is Pair:
+            return f"__rt.PR({v.x}, {v.y})"
+        if isinstance(v, bool):
+            return repr(v)
+        if isinstance(v, (int, float, str)):
+            return repr(v)
+        if v is NONE:
+            return "__rt.NONE"
+        raise _Unsupported()
+
+    def lit_block(self, items):
+        return "__rt.BL([" + ", ".join(self.lit(x) for x in items) + "])"
+
+
+def compile_script(source):
+    """Lex + compile reb source; returns (py_source, body_block)."""
+    block = lex(source)
+    _check_header(block)
+    body = Block(list(block[2:]), line=block.line)
+    return Compiler().compile_program(body), body
+
+
+def _check_header(block):
+    if len(block) < 2 or not (isinstance(block[0], Word)
+                              and block[0].name.lower() == "rebol") \
+            or not isinstance(block[1], Block):
+        raise RebolError(
+            "missing 'Rebol []' dialect header: a reb script must start with "
+            "Rebol [...] on its first line")
+
+
+def cache_path(script):
+    return os.path.splitext(script)[0] + ".jit.py"
+
+
+def _fingerprint(source):
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def load_or_compile(source, script):
+    """Return (code_text, body_block, wrote_cache)."""
+    fp = _fingerprint(source)
+    cpath = cache_path(script)
+    if os.path.isfile(cpath):
+        try:
+            with open(cpath, "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        first = text.split("\n", 1)[0]
+        if first == f"# reb-jit v{JIT_VERSION} {fp}":
+            block = lex(source)
+            return text, Block(list(block[2:]), line=block.line), False
+    py_source, body = compile_script(source)
+    header = (f"# reb-jit v{JIT_VERSION} {fp}\n"
+              f"# generated by reb --jit from "
+              f"{os.path.basename(script)} -- do not edit\n")
+    out = header + py_source
+    try:
+        with open(cpath, "w", encoding="utf-8") as f:
+            f.write(out)
+    except OSError:
+        pass
+    return out, body, True
+
+
+def _scan_imports(values, out):
+    for idx, v in enumerate(values):
+        if isinstance(v, Word) and v.name == "import" and idx + 1 < len(values):
+            nxt = values[idx + 1]
+            if isinstance(nxt, Word):
+                out.add(nxt.name)
+            elif isinstance(nxt, str):
+                out.add(nxt)
+        if isinstance(v, (Block, Paren)):
+            _scan_imports(v, out)
+
+
+def precompile_pylua_imports(body, script_dir):
+    """Compile imported .pylua modules to native Python with pyluacompiler.
+
+    reb's `import` loads Python modules; in jit mode a module that only
+    exists as PyLua source next to the script is transpiled once via
+    pyluacompiler so the import runs as native Python.
+    """
+    names = set()
+    _scan_imports(list(body), names)
+    names = sorted(names)
+    if not names:
+        return
+    try:
+        import pyluacompiler
+    except ImportError:
+        return
+    for name in names:
+        if not name or not name.isidentifier():
+            continue
+        try:
+            if importlib.util.find_spec(name) is not None:
+                continue
+        except (ImportError, ValueError):
+            continue
+        src = os.path.join(script_dir, name + ".pylua")
+        dst = os.path.join(script_dir, name + ".py")
+        if not os.path.isfile(src):
+            continue
+        try:
+            if os.path.isfile(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+                continue
+            pyluacompiler.compile_pylua_to_py(src, dst)
+            print(f"[jit] compiled {name}.pylua -> {name}.py")
+        except Exception as e:
+            print(f"[jit] pylua precompile failed for {name}: {e}",
+                  file=sys.stderr)
+
+
+def run_jit(path):
+    """Compile (or load cached) and run a reb script with --jit."""
+    from .natives import _bind_script_info, _try_bind_gui, make_global_context
+    script = os.path.abspath(path)
+    try:
+        with open(script, "r", encoding="utf-8-sig") as f:
+            source = f.read()
+    except OSError as e:
+        raise RebolError(f"cannot read script '{path}': {e}")
+    try:
+        code_text, body, _wrote = load_or_compile(source, script)
+    except RebolError:
+        raise
+    except Exception as e:
+        print(f"[jit] compilation failed ({e}); running interpreted",
+              file=sys.stderr)
+        from .natives import run_file
+        return run_file(path)
+    ctx = make_global_context()
+    _bind_script_info(ctx, script)
+    _try_bind_gui(ctx)
+    script_dir = os.path.dirname(script)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    precompile_pylua_imports(body, script_dir)
+    code = compile(code_text, script + " (jit)", "exec")
+    env = {"__builtins__": builtins, "__rt": _rt}
+    exec(code, env)
+    env["__jit"](ctx)
+    return ctx

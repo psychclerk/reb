@@ -1,0 +1,207 @@
+"""Runtime helpers for JIT-compiled reb scripts.
+
+reb/compiler.py emits plain Python that drives the reb runtime through
+this module. Word reads/writes keep Context semantics (chained lookup,
+set-walks-to-owner), operators reuse the evaluator's operator table, and
+anything the static compiler cannot express falls back to `dob`, which
+runs the remaining raw items through the normal interpreter.
+"""
+import inspect
+import keyword
+
+from .evaluator import Context, Native, _OPERATORS, make_function
+from .values import (
+    NONE, Block, BreakSignal, GetWord, LitWord, Pair, Paren, Path, RebolError,
+    ReturnSignal, RebolFunction, SetPath, SetWord, Word, truthy,
+)
+
+
+def g(ctx, name, line=0):
+    return ctx.get(name, line)
+
+
+def s(ctx, name, value):
+    return ctx.set(name, value)
+
+
+def T(v):
+    return truthy(v)
+
+
+def op(name, a, b):
+    return _OPERATORS[name](a, b)
+
+
+def BL(items=()):
+    return Block(list(items))
+
+
+def PL(items=()):
+    return Paren(list(items))
+
+
+def W(name, line=0):
+    return Word(name, line)
+
+
+def SW(name, line=0):
+    return SetWord(name, line)
+
+
+def GW(name, line=0):
+    return GetWord(name, line)
+
+
+def LW(name, line=0):
+    return LitWord(name, line)
+
+
+def PA(segments, line=0):
+    return Path(list(segments), line)
+
+
+def SPA(segments, line=0):
+    return SetPath(list(segments), line)
+
+
+def PR(x, y, line=0):
+    return Pair(x, y, line)
+
+
+def dob(ctx, block):
+    """Run raw reb items through the normal interpreter."""
+    return ctx.eval_ref.do_block(block, ctx)
+
+
+def ev(ctx, v):
+    """Evaluate one raw item the way eval_operand would at end of stream."""
+    return ctx.eval_ref.do_block(Block([v]), ctx)
+
+
+def call(ctx, name, args, line=0):
+    """Call a word with pre-compiled argument values (static arity)."""
+    value = ctx.get(name, line)
+    if isinstance(value, (Native, RebolFunction)):
+        return ctx.eval_ref.call_value(value, args, ctx)
+    try:
+        return value(*args)
+    except RebolError:
+        raise
+    except Exception as e:
+        raise RebolError(f"{name}: {e}", line)
+
+
+def wexpr(ctx, name, line=0):
+    """Evaluate a word as an expression with nothing consumable after it."""
+    ev_ref = ctx.eval_ref
+    value = ctx.get(name, line)
+    if isinstance(value, Native):
+        if value.arity > 0:
+            raise RebolError(f"{name}: missing argument for {value}", line)
+        return value.fn(ctx, [])
+    if isinstance(value, RebolFunction):
+        if value.params:
+            raise RebolError(f"{name}: missing argument for {value}", line)
+        return ev_ref.call_value(value, [], ctx)
+    if callable(value):
+        args, _i = ev_ref.collect_py_args(value, Block(), 0, ctx)
+        try:
+            return value(*args)
+        except RebolError:
+            raise
+        except Exception as e:
+            raise RebolError(f"{name}: {e}", line)
+    return value
+
+
+def pexpr(ctx, path, line=0):
+    """Evaluate a path as an expression with nothing consumable after it."""
+    ev_ref = ctx.eval_ref
+    obj = ev_ref._resolve_segments(path.segments, ctx, path)
+    if isinstance(obj, Native):
+        if obj.arity > 0:
+            raise RebolError(f"{path}: missing argument for {obj}", path.line)
+        return obj.fn(ctx, [])
+    if isinstance(obj, RebolFunction):
+        if obj.params:
+            raise RebolError(f"{path}: missing argument for {path}", path.line)
+        return ev_ref.call_value(obj, [], ctx)
+    if callable(obj):
+        args, _i = ev_ref.collect_py_args(obj, Block(), 0, ctx)
+        try:
+            return obj(*args)
+        except RebolError:
+            raise
+        except Exception as e:
+            raise RebolError(f"{path}: {e}", path.line)
+    return obj
+
+
+def setpath(ctx, path, value):
+    ctx.eval_ref.assign_path(path, value, ctx)
+    return value
+
+
+def items(v):
+    """Iterate a foreach/repeat series the way the foreach native does."""
+    if isinstance(v, (Block, list, tuple)):
+        return list(v)
+    if isinstance(v, str):
+        return list(v)
+    return [v]
+
+
+class _RebClosure:
+    """A compiled reb function.
+
+    Call semantics mirror RebolFunction: consuming call sites see an exact
+    positional signature (via __signature__), while direct calls (gui
+    callbacks) are lenient - missing args bind none, extras are dropped.
+    """
+
+    __slots__ = ("_ctx", "_params", "_locals", "_fn", "__signature__")
+
+    def __init__(self, ctx, params, locals_, fn):
+        self._ctx = ctx
+        self._params = tuple(params)
+        self._locals = tuple(locals_)
+        self._fn = fn
+        self.__signature__ = inspect.Signature(
+            parameters=[inspect.Parameter(p, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                        for p in params])
+
+    def __call__(self, *args):
+        local = Context(parent=self._ctx)
+        for idx, name in enumerate(self._params):
+            local.define(name, args[idx] if idx < len(args) else NONE)
+        for name in self._locals:
+            local.define(name, NONE)
+        try:
+            return self._fn(local)
+        except ReturnSignal as r:
+            return r.value
+
+
+def _valid_params(params):
+    return all(p.isidentifier() and not keyword.iskeyword(p) for p in params)
+
+
+def make_func(ctx, params, fn, locals_=()):
+    """Wrap a compiled Python body into a reb-callable function."""
+    if not _valid_params(params):
+        def f(*args):
+            local = Context(parent=ctx)
+            for idx, name in enumerate(params):
+                local.define(name, args[idx] if idx < len(args) else NONE)
+            for name in locals_:
+                local.define(name, NONE)
+            try:
+                return fn(local)
+            except ReturnSignal as r:
+                return r.value
+        return f
+    return _RebClosure(ctx, params, locals_, fn)
+
+
+def func_rt(ctx, spec, body):
+    return make_function("", spec, body, ctx)
