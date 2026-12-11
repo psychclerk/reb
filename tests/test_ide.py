@@ -56,3 +56,8 @@ def test_ide_save_and_run_silent(ide_ctx, fake_gui, tmp_path):
     assert cb is not None
     cb(None, 0)
     assert any(c[0] == "statusbar_set_text" for c in fake_gui.calls)
+
+
+def test_ide_shell_quoting(ide_ctx, fake_gui):
+    shq = ide_ctx.get("shq")
+    assert shq('cd /d "C:\\my dir" && python') == '"cd /d \\"C:\\my dir\\" && python"'

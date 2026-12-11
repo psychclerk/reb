@@ -90,7 +90,7 @@ set-status: func [msg] [
 
 shq: func [s] [
     ; single-quote a string for POSIX shell commands
-    rejoin [{"} (s/replace "^\"" "\\^\"") {"}]
+    rejoin [{"} (s/replace "^"" "\^"") {"}]
 ]
 
 ; ---------- script & interpreter folder ----------
@@ -478,9 +478,9 @@ on-run: func [btn] [
             shell-cmd: rejoin ["cd " (shq info/cwd) " && " (shq info/python)
                 " " (shq info/rebpy) " " (shq info/script)
                 "; echo; echo '=== Script finished ==='"]
-            e1: shell-cmd/replace "\" "\\\\"
-            e2: e1/replace "^\"" "\\^\""
-            asc: rejoin ["tell application ^\"Terminal^\" to do script ^\"" e2 "^\""]
+            e1: shell-cmd/replace "\" "\\"
+            e2: e1/replace "^"" "\^""
+            asc: rejoin ["tell application ^"Terminal^" to do script ^"" e2 "^""]
             res: attempt [subprocess/Popen (reduce ["osascript" "-e" asc])]
             if not none? res [
                 launched: true
