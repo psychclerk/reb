@@ -96,6 +96,13 @@ class Path:
         return "/".join(str(s) for s in self.segments)
 
 
+class SetPath(Path):
+    __slots__ = ()
+
+    def __repr__(self):
+        return "/".join(str(s) for s in self.segments) + ":"
+
+
 class Block(list):
     def __init__(self, values=(), line=0):
         super().__init__(values)

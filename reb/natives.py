@@ -265,7 +265,19 @@ def _join(ctx, args):
 def _rejoin(ctx, args):
     b = args[0]
     if isinstance(b, Block):
-        return "".join(form_value(v) for v in b)
+        ev = ctx.eval_ref
+        out = []
+        i = 0
+        while i < len(b):
+            v = b[i]
+            if isinstance(v, (Word, Path, GetWord, Paren)):
+                val, i = ev.eval_operand(b, i, ctx)
+                val, i = ev.maybe_infix(val, b, i, ctx)
+                out.append(val)
+            else:
+                out.append(v)
+                i += 1
+        return "".join(form_value(v) for v in out)
     return form_value(b)
 
 

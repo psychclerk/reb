@@ -34,19 +34,19 @@ load-rows: func [] [
 ]
 
 refresh: func [] [
-    table_rows tasks (load-rows)
-    label_text status rejoin [
+    tasks/data: load-rows
+    status/text: rejoin [
         "open: " (task-count 0) "    done: " (task-count 1)
     ]
 ]
 
 ; ---------- actions (wired to buttons) ----------
 add-task: func [] [
-    text: entry_get new-task
+    text: new-task/text
     either (length? text) > 0 [
         conn/execute "INSERT INTO todos (task, done) VALUES (?, 0)" (reduce [text])
         conn/commit
-        entry_set new-task ""
+        new-task/text: ""
         refresh
     ] [
         label_text status "type a task first"
@@ -54,7 +54,7 @@ add-task: func [] [
 ]
 
 selected-id: func [] [
-    idx: table_selected tasks
+    idx: tasks/selected
     either idx >= 0 [
         return pick ids (idx + 1)
     ] [

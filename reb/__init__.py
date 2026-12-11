@@ -9,13 +9,14 @@ from .lexer import lex
 from .natives import make_global_context, run_file, run_module, run_source, run_values
 from .values import (
     NONE, Block, GetWord, LitWord, Pair, Paren, Path, RebolError,
-    RebolFunction, SetWord, Word, form_value, mold_value,
+    RebolFunction, SetPath, SetWord, Word, form_value, mold_value,
 )
 
 __all__ = [
     "lex", "run_source", "run_file", "run_module", "run_values",
     "make_global_context", "Context", "Evaluator", "Native", "RebolError",
     "Block", "Paren", "Word", "SetWord", "GetWord", "LitWord", "Path",
+    "SetPath",
     "Pair", "RebolFunction", "NONE", "form_value", "mold_value",
 ]
 

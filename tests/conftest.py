@@ -42,7 +42,9 @@ class FakeGui:
         return self._rec("label", parent, text)
 
     def entry(self, parent, name="", default_val=""):
-        return self._rec("entry", parent, name, default_val)
+        widget = self._rec("entry", parent, name, default_val)
+        self.entry_values[id(widget)] = str(default_val)
+        return widget
 
     def entry_get(self, ent):
         return self.entry_values.get(id(ent), "")

@@ -14,7 +14,7 @@ import inspect
 
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Pair, Paren, Path, RebolError,
-    ReturnSignal, RebolFunction, SetWord, Word, form_value, mold_value,
+    ReturnSignal, RebolFunction, SetPath, SetWord, Word, form_value, mold_value,
     truthy,
 )
 
@@ -141,6 +141,11 @@ class Evaluator:
                 val, i = self.maybe_infix(val, block, i, ctx)
                 ctx.set(v.name, val)
                 last = val
+            elif t is SetPath:
+                val, i = self.eval_operand(block, i + 1, ctx)
+                val, i = self.maybe_infix(val, block, i, ctx)
+                self.assign_path(v, val, ctx)
+                last = val
             elif t is GetWord:
                 last = ctx.get(v.name, v.line)
                 i += 1
@@ -174,6 +179,36 @@ class Evaluator:
                 last, i = self.maybe_infix(last, block, i, ctx)
         return last
 
+    def assign_path(self, path, value, ctx):
+        if not path.segments:
+            raise RebolError("empty set-path", path.line)
+        tail = path.segments[-1]
+        base = self._resolve_segments(path.segments[:-1], ctx, path)
+        if isinstance(tail, int):
+            if isinstance(base, (Block, list)):
+                try:
+                    base[tail - 1] = value
+                    return value
+                except IndexError:
+                    raise RebolError(
+                        f"path {path}: index {tail} out of range", path.line)
+            raise RebolError(
+                f"cannot set index {tail} on {type(base).__name__}", path.line)
+        if not isinstance(tail, Word):
+            raise RebolError("set-path must end with a word", path.line)
+        from . import vid as _vid
+        if _vid.face_setattr(base, tail.name, value):
+            return value
+        if isinstance(base, dict):
+            base[tail.name] = value
+            return value
+        try:
+            setattr(base, tail.name, value)
+        except Exception:
+            raise RebolError(
+                f"cannot set '{tail.name}' on path value", path.line)
+        return value
+
     def maybe_infix(self, val, block, i, ctx):
         n = len(block)
         while i < n:
@@ -195,6 +230,8 @@ class Evaluator:
             return self.eval_word(v, block, i, ctx)
         if t is Path:
             return self.eval_path(v, block, i, ctx)
+        if t is SetPath:
+            raise RebolError("set-path used where a value is expected", getattr(v, "line", 0))
         if t is Paren:
             return self.do_block(v, ctx), i + 1
         if t is Block:
@@ -220,12 +257,7 @@ class Evaluator:
         return value, i + 1
 
     def eval_path(self, path, block, i, ctx):
-        head = path.segments[0]
-        obj = ctx.get(head.name, path.line)
-        if isinstance(obj, Native) and obj.arity == 0 and len(path.segments) > 1:
-            obj = obj.fn(ctx, [])
-        for seg in path.segments[1:]:
-            obj = self._path_step(obj, seg, path)
+        obj = self._resolve_segments(path.segments, ctx, path)
         if isinstance(obj, (Native, RebolFunction)):
             return self.call_rebol_value(obj, block, i + 1, ctx, path)
         if callable(obj):
@@ -238,6 +270,15 @@ class Evaluator:
                 raise RebolError(f"{path}: {e}", path.line)
         return obj, i + 1
 
+    def _resolve_segments(self, segments, ctx, path):
+        head = segments[0]
+        obj = ctx.get(head.name, path.line)
+        if isinstance(obj, Native) and obj.arity == 0 and len(segments) > 1:
+            obj = obj.fn(ctx, [])
+        for seg in segments[1:]:
+            obj = self._path_step(obj, seg, path)
+        return obj
+
     def _path_step(self, obj, seg, path):
         if isinstance(seg, int):
             try:
@@ -245,6 +286,10 @@ class Evaluator:
             except Exception:
                 raise RebolError(f"path {path}: index {seg} out of range", path.line)
         name = seg.name
+        from . import vid as _vid
+        face_val = _vid.face_getattr(obj, name)
+        if face_val is not _vid.MISSING:
+            return face_val
         if isinstance(obj, dict):
             if name in obj:
                 return obj[name]
@@ -303,7 +348,7 @@ class Evaluator:
                 while i < len(block):
                     nxt = block[i]
                     t = type(nxt)
-                    if t in (SetWord, Block):
+                    if t in (SetWord, SetPath, Block):
                         break
                     if t in (Word, GetWord):
                         try:
@@ -320,7 +365,8 @@ class Evaluator:
                     val, i = self.maybe_infix(val, block, i, ctx)
                     args.append(val)
             elif required == 0:
-                takes_operand = type(nxt) is not Word and type(nxt) is not SetWord
+                takes_operand = type(nxt) is not Word and type(nxt) is not SetWord \
+                    and type(nxt) is not SetPath
                 if takes_operand:
                     val, i = self.eval_operand(block, i, ctx)
                     val, i = self.maybe_infix(val, block, i, ctx)

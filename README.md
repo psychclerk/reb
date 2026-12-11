@@ -103,7 +103,7 @@ conn/commit
 
 Every public `pylua_gui` function is also reachable as a plain word
 (`entry_get`, `table_rows`, `label_text`, ...) — words defined by the script
-keep precedence.
+keep precedence. In VID faces, prefer the face-path style below.
 
 ### reb modules from PyLua
 
@@ -130,8 +130,8 @@ view [
     celsius: field "20"
     across
     button "To Fahrenheit" [
-        c: to-integer entry_get celsius
-        entry_set fahrenheit c * 9 / 5 + 32
+        c: to-integer celsius/text
+        fahrenheit/text: c * 9 / 5 + 32
     ]
     button "Quit" [ quit ]
     below
@@ -144,7 +144,7 @@ view [
 | `window "T" 400x300` | create the main window (optional; defaults are used) |
 | `panel` | new sub-panel with its own vertical layout |
 | `across` / `below` / `return` | layout flow (horizontal row / back to vertical) |
-| `text "..."` | label (`text "..."` after a widget sets its caption) |
+| `text "..."` | label |
 | `field "def"` / `area` / `entry` / `textarea` | input widgets |
 | `button "Go" [ ... ]` | button; the block runs on click, in the script's context |
 | `check "Label"` (+ `on`/`off`) | checkbox |
@@ -158,6 +158,46 @@ view [
 | `on-click [...]` `on-change [...]` `on-select [...]` `on-enter [...]` | event blocks |
 | `word:` before a widget | binds the widget into the script context (e.g. `name: field`) |
 | `quit` | exit the event loop |
+
+### Face paths: `face/attribute` and `face/attribute: value`
+
+Every widget created by VID is registered with its kind, so face attributes
+read and write through the `pylua_gui` getters/setters with path syntax —
+no `entry_get`/`entry_set` calls needed:
+
+```rebol
+view [
+    window "Todo" 470x420
+    tasks: table size 445x240 columns ["Id" "Task" "Status"]
+    new-task: field "" size 445x30
+    status: text ""
+    button "Add" [
+        text: new-task/text              ; read an entry
+        new-task/text: ""                ; clear it
+        tasks/data: load-rows            ; set table rows
+        status/text: rejoin ["open: " (task-count 0)]
+    ]
+]
+```
+
+Available attributes per face kind:
+
+| Kind | Read (`face/attr`) | Write (`face/attr: value`) |
+|---|---|---|
+| `field` / `entry` | `text`, `value` | `text`, `value` |
+| `area` / `textarea` | `text`, `value` | `text`, `value` |
+| `text` (label) | — | `text` |
+| `button` | — | `text` |
+| `check` | `value`, `checked` | `value`, `checked`, `text` |
+| `radio` | — | `text` |
+| `drop` | `text`, `value`, `selected` | `text`, `value`, `items` |
+| `slider` / `progress` | `value` | `value` |
+| `table` | `selected` (first selected row index) | `data`, `rows` |
+
+Reads yield `none` when a gui getter returns nothing; `tasks/selected` is
+`-1` when no row is selected. Set-paths also work on plain values:
+`d/key: value` for dicts, `block/1: value` for series, and `obj/attr: value`
+for Python objects.
 
 Everything inside event blocks is the full dialect **plus Python**: imported
 modules are usable directly in callbacks.

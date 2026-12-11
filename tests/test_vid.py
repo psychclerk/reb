@@ -73,3 +73,66 @@ def test_view_requires_gui_module(monkeypatch):
     ctx = make_global_context()
     with pytest.raises(RebolError):
         run_ctx(ctx, 'view [ button "x" ]')
+
+
+def test_face_path_get_and_set(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "Paths"
+    name: field "hello"
+    out: text ""
+    do [
+        out/text: rejoin ["got: " (name/text)]
+        name/text: "changed"
+    ]
+]
+""")
+    names = [c[0] for c in fake_gui.calls]
+    assert "entry_set" in names and "label_text" in names
+    # `name/text` read the constructor default "hello"
+    label_calls = [c for c in fake_gui.calls if c[0] == "label_text"]
+    assert any("got: hello" in str(c[2]) for c in label_calls)
+    # `name/text: "changed"` wrote through entry_set
+    sets = [c for c in fake_gui.calls if c[0] == "entry_set"]
+    assert sets[-1][2] == "changed"
+
+
+def test_table_data_set_path(fake_gui):
+    ctx = make_global_context()
+    run_ctx(ctx, """
+view [
+    window "Table"
+    t: table columns ["A" "B"]
+    do [ t/data: [["1" "x"] ["2" "y"]] ]
+]
+""")
+    rows_calls = [c for c in fake_gui.calls if c[0] == "table_rows"]
+    assert rows_calls[-1][2] == [["1", "x"], ["2", "y"]]
+
+
+def test_face_path_selected_read(fake_gui):
+    ctx = make_global_context()
+    fake_gui.selected_row = 2
+    run_ctx(ctx, """
+view [
+    window "Sel"
+    t: table
+    result: text ""
+    do [ result/text: form t/selected ]
+]
+""")
+    label_calls = [c for c in fake_gui.calls if c[0] == "label_text"]
+    assert any("2" in str(c[2]) for c in label_calls)
+
+
+def test_set_path_on_non_face_value_is_error(fake_gui):
+    ctx = make_global_context()
+    with pytest.raises(RebolError):
+        run_ctx(ctx, """
+view [
+    window "Bad"
+    name: field ""
+    do [ x: 5  x/text: "red" ]
+]
+""")

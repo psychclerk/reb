@@ -7,7 +7,8 @@ for multiline strings.
 import re
 
 from .values import (
-    Block, GetWord, LitWord, Pair, Paren, Path, RebolError, SetWord, Word,
+    Block, GetWord, LitWord, Pair, Paren, Path, RebolError, SetPath, SetWord,
+    Word,
 )
 
 _STOP_CHARS = set(" \t\r\n[](){};\"")
@@ -132,7 +133,13 @@ def _classify(token, line):
     if token.startswith(":"):
         return GetWord(token[1:], line)
     if len(token) > 1 and token.endswith(":"):
-        return SetWord(token[:-1], line)
+        rest = token[:-1]
+        if "/" in rest and not rest.startswith("/") and not rest.endswith("/"):
+            parts = rest.split("/")
+            if all(parts):
+                segments = [int(p) if _INT_RE.match(p) else Word(p, line) for p in parts]
+                return SetPath(segments, line)
+        return SetWord(rest, line)
     if token == "/":
         return Word("/", line)
     if _INT_RE.match(token):

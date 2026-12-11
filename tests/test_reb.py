@@ -180,3 +180,41 @@ def test_view_requires_wx(ctx):
     if not has_wx:
         with pytest.raises(RebolError):
             do(ctx, "view [button \"x\"]")
+
+
+def test_lex_set_path():
+    from reb import SetPath
+    block = lex("a/b: 1")
+    assert isinstance(block[0], SetPath)
+    assert block[0].segments[0].name == "a" and block[0].segments[1].name == "b"
+    assert isinstance(lex("a/b")[0], Path)
+
+
+def eval_last(ctx, source):
+    from reb import Block
+    return ctx.eval_ref.do_block(Block(lex(source)), ctx)
+
+
+def test_set_path_assigns_and_reads(ctx):
+    do(ctx, "d: dict [x 1]\nd/x: 5\n")
+    assert eval_last(ctx, "d/x") == 5
+    do(ctx, "lst: copy [10 20 30]\nlst/2: 99\n")
+    assert eval_last(ctx, "lst/2") == 99
+
+
+def test_set_path_plain_object(ctx):
+    class Box:
+        pass
+    ctx.set("box", Box())
+    do(ctx, "box/size: 42\n")
+    assert ctx.get("box").size == 42
+
+
+def test_set_path_index_tail(ctx):
+    do(ctx, "b: [1 2 3]\nb/1: 5\n")
+    assert eval_last(ctx, "b/1") == 5
+
+
+def test_set_path_rejected_as_value(ctx):
+    with pytest.raises(RebolError):
+        do(ctx, "x: 1\ny: x/1:\n")

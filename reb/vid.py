@@ -65,6 +65,77 @@ def _evaluate_operand(block, i, ctx):
     return ctx.eval_ref.eval_operand(block, i, ctx)
 
 
+# ---------- face attribute registry ----------
+# Widgets created by VID are registered here so that face paths
+# (`new-task/text`, `tasks/data: rows`, ...) map onto the gui
+# getter/setter functions of pylua_gui.
+
+MISSING = object()
+_FACE_KINDS = {}
+# keep a reference per registered id so ids are never reused by a
+# different (newly created) widget while still registered
+_FACE_WIDGETS = {}
+_FACE_GETTERS = {
+    "entry": {"text": "entry_get", "value": "entry_get"},
+    "textarea": {"text": "textarea_get", "value": "textarea_get"},
+    "checkbox": {"value": "checkbox_get", "checked": "checkbox_get"},
+    "slider": {"value": "slider_get"},
+    "progress": {"value": "progress_get"},
+    "dropdown": {"text": "dropdown_get", "value": "dropdown_get",
+                 "selected": "dropdown_selected_index"},
+    "table": {"selected": "table_selected"},
+}
+_FACE_SETTERS = {
+    "label": {"text": "label_text"},
+    "button": {"text": "button_text"},
+    "entry": {"text": "entry_set", "value": "entry_set"},
+    "textarea": {"text": "textarea_set", "value": "textarea_set"},
+    "checkbox": {"text": "checkbox_text", "value": "checkbox_set",
+                 "checked": "checkbox_set"},
+    "radio": {"text": "radio_text"},
+    "slider": {"value": "slider_set"},
+    "progress": {"value": "progress_set"},
+    "dropdown": {"text": "dropdown_set", "value": "dropdown_set",
+                 "items": "dropdown_items"},
+    "table": {"data": "table_rows", "rows": "table_rows"},
+}
+
+
+def face_getattr(widget, name):
+    kind = _FACE_KINDS.get(id(widget))
+    if kind is None:
+        return MISSING
+    getter = _FACE_GETTERS.get(kind, {}).get(name)
+    if getter is None:
+        return MISSING
+    fn = getattr(_gui_module(), getter, None)
+    if fn is None:
+        return MISSING
+    try:
+        value = fn(widget)
+    except Exception:
+        return MISSING
+    if value is None:
+        return NONE
+    return value
+
+
+def face_setattr(widget, name, value):
+    kind = _FACE_KINDS.get(id(widget))
+    if kind is None:
+        return False
+    setter = _FACE_SETTERS.get(kind, {}).get(name)
+    if setter is None:
+        return False
+    fn = getattr(_gui_module(), setter, None)
+    if fn is None:
+        return False
+    if kind == "table" and name in ("data", "rows") and isinstance(value, Block):
+        value = [list(r) if isinstance(r, Block) else r for r in value]
+    fn(widget, value)
+    return True
+
+
 class _View:
     def __init__(self, block, ctx):
         self.block = block
@@ -117,6 +188,14 @@ class _View:
             self.ctx.set(self.pending_name, widget)
             self.pending_name = None
 
+    def _face(self, widget, kind):
+        wid = id(widget)
+        _FACE_KINDS[wid] = kind
+        _FACE_WIDGETS[wid] = widget
+        self.last_widget = widget
+        self.last_kind = kind
+        return widget
+
     def _kind_fn(self, kind, attr):
         fn = getattr(self.gui, f"{kind}_{attr}", None)
         if fn is None:
@@ -168,8 +247,7 @@ class _View:
             self.top = sizer
             self.cur = sizer
             self._bind(pnl)
-            self.last_widget = pnl
-            self.last_kind = "panel"
+            self._face(pnl, "panel")
             return i + 1
 
         if name == "across":
@@ -188,7 +266,7 @@ class _View:
             arg, i = self._take_arg(i + 1, "")
             w = gui.label(self._ensure_window(), str(arg))
             self._add(w)
-            self.last_kind = "label"
+            self._face(w, "label")
             return i
 
         if name in ("field", "entry"):
@@ -196,7 +274,7 @@ class _View:
             default = arg if isinstance(arg, str) else ""
             w = gui.entry(self._ensure_window(), "", default)
             self._add(w, expand=True)
-            self.last_kind = "entry"
+            self._face(w, "entry")
             return i
 
         if name in ("area", "textarea"):
@@ -204,7 +282,7 @@ class _View:
             default = arg if isinstance(arg, str) else ""
             w = gui.textarea(self._ensure_window(), "", default)
             self._add(w, expand=True)
-            self.last_kind = "textarea"
+            self._face(w, "textarea")
             return i
 
         if name in ("table", "listview"):
@@ -212,7 +290,7 @@ class _View:
             columns = [str(c) for c in cols] if isinstance(cols, Block) else []
             w = gui.table(self._ensure_window(), columns)
             self._add(w, expand=True)
-            self.last_kind = "table"
+            self._face(w, "table")
             return i
 
         if name == "button":
@@ -224,7 +302,7 @@ class _View:
                 cb = lambda _w=None, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
             w = gui.button(self._ensure_window(), str(label), cb)
             self._add(w)
-            self.last_kind = "button"
+            self._face(w, "button")
             return i
 
         if name == "check":
@@ -232,20 +310,20 @@ class _View:
             state, i = self._take_arg(i, False)
             w = gui.checkbox(self._ensure_window(), str(label), truthy(state))
             self._add(w)
-            self.last_kind = "checkbox"
+            self._face(w, "checkbox")
             return i
 
         if name == "radio":
             label, i = self._take_arg(i + 1, "")
             w = gui.radio(self._ensure_window(), "radio-group", str(label), label)
             self._add(w)
-            self.last_kind = "radio"
+            self._face(w, "radio")
             return i
 
         if name in ("drop", "drop-down", "dropdown"):
             w = gui.dropdown(self._ensure_window(), "", [])
             self._add(w)
-            self.last_kind = "dropdown"
+            self._face(w, "dropdown")
             return i + 1
 
         if name == "slider":
@@ -253,14 +331,14 @@ class _View:
             hi, i = self._take_arg(i, 100)
             w = gui.slider(self._ensure_window(), "", int(lo), int(hi))
             self._add(w, expand=True)
-            self.last_kind = "slider"
+            self._face(w, "slider")
             return i
 
         if name == "progress":
             val, i = self._take_arg(i + 1, 0)
             w = gui.progress(self._ensure_window(), int(val))
             self._add(w)
-            self.last_kind = "progress"
+            self._face(w, "progress")
             return i
 
         if name == "size":

@@ -11,8 +11,8 @@ view [
     celsius: field "20"
     across
     button "To Fahrenheit" [
-        c: to-integer entry_get celsius
-        entry_set fahrenheit c * 9 / 5 + 32
+        c: to-integer celsius/text
+        fahrenheit/text: c * 9 / 5 + 32
     ]
     button "Quit" [ quit ]
     below
