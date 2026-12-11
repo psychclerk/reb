@@ -136,7 +136,8 @@ build-details: func [id] [
     layout_set_top details-win sz
     details-ta: textarea details-win "" ""
     layout_add sz details-ta
-    button details-win "Close" (func [] [ window_close details-win ])
+    details-close: button details-win "Close" (func [] [ window_close details-win ])
+    layout_add sz details-close
     window_on_close details-win (func [] [ details-win: none ])
     show-details id
 ]

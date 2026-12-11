@@ -236,6 +236,12 @@ Window and panel surfaces use the classic Windows grey dialog background
 (`wx.SYS_COLOUR_BTNFACE`), so apps match native Windows form/dialog windows
 instead of plain white or wx's raw default.
 
+Widgets never overlap: every widget is automatically placed into its parent's
+current sizer when created (even if the script never calls `layout_add`), and
+an explicit `layout_add` re-parents the widget into the target sizer. Widgets
+created before the window's sizer is attached are adopted when the sizer is
+set (`layout_vertical` / `layout_set_top`).
+
 Beyond the VID words, every `reb_gui` function is a plain word, which is
 how scripts do the full GUI lifecycle: child windows (`window "T" 360 220`,
 `window_close`, `window_show`, `window_on_close`), dialogs (`message`,

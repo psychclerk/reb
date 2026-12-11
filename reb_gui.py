@@ -229,6 +229,52 @@ _app_state = {"name": "PyLua App", "version": "0.0.0", "dark": False}
 # ===========================================================================
 # ENTERPRISE: WIDGET REGISTRY
 # ===========================================================================
+
+# Widgets registered under these kinds are automatically placed into their
+# parent's current sizer when created, so a widget that the script never
+# passes to layout_add still appears in the layout instead of stacking at
+# the default position on top of its siblings.
+_AUTO_LAYOUT_KINDS = {
+    "label", "button", "entry", "checkbox", "radio", "dropdown",
+    "textarea", "spinbox", "slider", "progress", "image", "canvas",
+    "panel", "groupbox", "tabs", "table", "tree", "scrollarea",
+    "scrollpanel", "splitter", "webview", "editor", "file_tree",
+}
+
+
+def _auto_place(widget):
+    try:
+        if not (isinstance(widget, wx.Window) and _is_alive(widget)):
+            return
+        if widget.GetContainingSizer() is not None:
+            return
+        parent = widget.GetParent()
+        if not (isinstance(parent, wx.Window) and _is_alive(parent)):
+            return
+        sizer = parent.GetSizer()
+        if not (isinstance(sizer, wx.Sizer) and _is_alive(sizer)):
+            return
+        sizer.Add(widget, 0, wx.ALL | wx.EXPAND, _scale(5))
+        parent.Layout()
+    except Exception:
+        pass
+
+
+def _adopt_orphans(parent, sizer):
+    try:
+        for child in parent.GetChildren():
+            if child is None or not _is_alive(child):
+                continue
+            if child.GetContainingSizer() is not None:
+                continue
+            if isinstance(child, (wx.MenuBar, wx.StatusBar, wx.ToolBar)):
+                continue
+            sizer.Add(child, 0, wx.ALL | wx.EXPAND, _scale(5))
+        parent.Layout()
+    except Exception:
+        pass
+
+
 class _WidgetRegistry:
     def __init__(self):
         self._by_kind = defaultdict(weakref.WeakSet)
@@ -240,6 +286,8 @@ class _WidgetRegistry:
                 self._by_kind[str(kind)].add(widget)
         except TypeError:
             pass
+        if str(kind) in _AUTO_LAYOUT_KINDS:
+            _auto_place(widget)
 
     def count(self, kind=None):
         with self._lock:
@@ -584,6 +632,7 @@ def layout_vertical(parent=None):
             try:
                 parent.SetSizer(s)
                 _LAYOUT_TOP_SIZERS[id(parent)] = s
+                _adopt_orphans(parent, s)
                 parent.Layout()
             except RuntimeError:
                 pass
@@ -597,6 +646,7 @@ def layout_horizontal(parent=None):
             try:
                 parent.SetSizer(s)
                 _LAYOUT_TOP_SIZERS[id(parent)] = s
+                _adopt_orphans(parent, s)
                 parent.Layout()
             except RuntimeError:
                 pass
@@ -611,6 +661,7 @@ def layout_grid(parent=None, rows=1, cols=1):
             try:
                 parent.SetSizer(s)
                 _LAYOUT_TOP_SIZERS[id(parent)] = s
+                _adopt_orphans(parent, s)
                 parent.Layout()
             except RuntimeError:
                 pass
@@ -625,6 +676,7 @@ def layout_set_top(parent, sizer):
     try:
         parent.SetSizer(sizer)
         _LAYOUT_TOP_SIZERS[id(parent)] = sizer
+        _adopt_orphans(parent, sizer)
         parent.Layout()
     except RuntimeError:
         pass
@@ -649,6 +701,14 @@ def layout_add(sizer, widget, padding=5, expand=True, proportion=0):
     else:
         if not (isinstance(widget, wx.Window) and _is_alive(widget)):
             return
+
+    if not is_sub_sizer:
+        try:
+            old = widget.GetContainingSizer()
+            if old is not None:
+                old.Detach(widget)
+        except RuntimeError:
+            pass
 
     pad = _scale(_safe_int(padding, 5))
     flags = wx.ALL
