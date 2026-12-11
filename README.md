@@ -149,6 +149,11 @@ view [
 Everything inside event blocks is the full dialect **plus Python**: imported
 modules are usable directly in callbacks.
 
+`view` blocks until the window is closed (it runs `pylua_gui.mainloop()`);
+closing the window or pressing a button wired to `quit` returns control to
+the script. Use `do-events` only when you created windows manually with
+`gui/window` and want to run the event loop yourself.
+
 ## Architecture
 
 ```

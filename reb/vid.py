@@ -39,8 +39,24 @@ def _gui_module():
 
 def do_events():
     gui = _gui_module()
-    gui.mainloop()
+    _enter_mainloop(gui)
     return NONE
+
+
+_MAINLOOP_ACTIVE = False
+
+
+def _enter_mainloop(gui):
+    """Run the wx event loop once; nested calls (second view, do-events)
+    return immediately instead of recursing into wx."""
+    global _MAINLOOP_ACTIVE
+    if _MAINLOOP_ACTIVE:
+        return
+    _MAINLOOP_ACTIVE = True
+    try:
+        gui.mainloop()
+    finally:
+        _MAINLOOP_ACTIVE = False
 
 
 def _evaluate_operand(block, i, ctx):
@@ -313,4 +329,7 @@ class _View:
 def view(block, ctx):
     if not isinstance(block, Block):
         raise RebolError("view expects a block of faces")
-    return _View(block, ctx).run()
+    v = _View(block, ctx)
+    win = v.run()
+    _enter_mainloop(v.gui)
+    return win

@@ -122,6 +122,8 @@ view [
 """)
     kinds = [c[0] for c in fake_gui.calls]
     assert "window" in kinds and "label" in kinds and kinds.count("button") == 2
+    # view must enter the gui event loop so the window stays open
+    assert "mainloop" in kinds
     win = fake_gui.widgets[0]
     assert win["args"][0] == "Demo" and win["args"][1] == 400
     # set-word bound the field into the script context
