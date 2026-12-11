@@ -827,8 +827,19 @@ def _deep_copy(v):
     return v
 
 
+def _append_only(series, value):
+    """append/only: add the value as a single element, never splice blocks."""
+    if isinstance(series, (Block, list)):
+        series.append(value)
+        return series
+    if isinstance(series, str):
+        return series + form_value(value)
+    raise RebolError("append expects a series")
+
+
 _REFINEMENTS = {
     ("copy", ("deep",)): _deep_copy,
+    ("append", ("only",)): _append_only,
 }
 
 

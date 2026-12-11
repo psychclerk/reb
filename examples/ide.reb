@@ -706,7 +706,7 @@ do-refresh: func [path] [
     explorer-paths: copy []
     entries: attempt [os/listdir path]
     either none? entries [
-        append rows reduce ["Error reading directory" "Error" ""]
+        append/only rows reduce ["Error reading directory" "Error" ""]
     ] [
         dirs: copy []
         files: copy []
@@ -730,7 +730,7 @@ do-refresh: func [path] [
         sort files
         foreach name dirs [
             append explorer-paths (os/path/join path name)
-            append rows reduce [name "File Folder" ""]
+            append/only rows reduce [name "File Folder" ""]
         ]
         foreach name files [
             full: os/path/join path name
@@ -740,7 +740,7 @@ do-refresh: func [path] [
             ext: pick parts 2
             type-str: either ext = "" ["File"] [rejoin [ext " File"]]
             append explorer-paths full
-            append rows reduce [name type-str sz]
+            append/only rows reduce [name type-str sz]
         ]
     ]
     table_rows file-table rows
@@ -886,7 +886,7 @@ refresh-navigator: func [] [
         ]
         if keep [
             append nav-visible s
-            append rows-nav reduce [s/name s/kind (to-string s/line)]
+            append/only rows-nav reduce [s/name s/kind (to-string s/line)]
         ]
     ]
     table_rows nav-table rows-nav

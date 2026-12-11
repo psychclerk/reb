@@ -67,3 +67,11 @@ def test_ide_navigator_detects_funcs_and_blocks(ide_ctx, fake_gui):
     visible = ide_ctx.get("nav-visible")
     entries = {e["name"]: e["kind"] for e in visible}
     assert entries.get("demo") == "func"
+
+
+def test_ide_explorer_rows_are_three_columns(ide_ctx, fake_gui):
+    row_calls = [c for c in fake_gui.calls if c[0] == "table_rows"]
+    assert row_calls, "explorer must be populated"
+    rows = row_calls[-1][2]
+    assert len(rows) > 0
+    assert all(len(r) == 3 for r in rows), f"flat rows leaked: {rows[:4]}"
