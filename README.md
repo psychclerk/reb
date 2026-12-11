@@ -158,6 +158,8 @@ view [
 | `drop data ["a" "b"]` | dropdown with items |
 | `slider 0 100` / `progress 0` | slider / progress gauge |
 | `table columns ["Id" "Task"]` | list-control table (see `examples/todo.reb`) |
+| `richtext "initial"` | rich text editor (needs `pylua_richtext`) |
+| `sheet 10x5` / `datagrid` | spreadsheet grid, rows x cols (needs `pylua_sheets`) |
 | `size 200x30` `color "red"` `bg "#eee"` `tooltip "..."` | attributes on the last widget |
 | `data [...]` | set table rows or dropdown items |
 | `do [...]` | run a block after layout, before the event loop starts |
@@ -201,6 +203,8 @@ Available attributes per face kind:
 | `drop` | `text`, `value`, `selected` | `text`, `value`, `items` |
 | `slider` / `progress` | `value` | `value` |
 | `table` | `selected` (first selected row index) | `data`, `rows` |
+| `richtext` | `text`, `value`, `html`, `rtf` | `text`, `value`, `html`, `rtf` |
+| `sheet` / `datagrid` | `rows`, `cols`, `selection` | `data`, `rows`, `cols`, `labels` |
 
 Reads yield `none` when a gui getter returns nothing; `tasks/selected` is
 `-1` when no row is selected. Set-paths also work on plain values:
@@ -228,6 +232,32 @@ closing the window or pressing a button wired to `quit` returns control to
 the script. Use `do-events` only when you created windows manually with
 `gui/window` and want to run the event loop yourself.
 
+## Optional pylua modules
+
+Alongside `pylua_gui`, the runner picks up these optional modules when they
+are importable (drop them next to `reb.py`); every public function of each
+becomes a plain word in the dialect:
+
+- `pylua_richtext` — rich text editor widget (`richtext`, `richtext_get/set_text`,
+  `richtext_get/set_html`, `richtext_get/set_rtf`, `richtext_bold`,
+  `richtext_font`, `richtext_on_change`, ...). In VID: `doc: richtext "hello"`,
+  then `doc/text`, `doc/html`, `doc/rtf`; `on-change [...]` fires
+  `richtext_on_change`.
+- `pylua_sheets` — spreadsheet grid (`datagrid`, `get/set_cell`,
+  `get/set_row_count`, `get/set_col_count`, `set_col_labels`,
+  `get_selection`, `load_csv`/`save_csv`, `sort_by_col`,
+  `on_cell_change`, `on_cell_select`). In VID: `g: sheet 10x5`, then `g/rows`,
+  `g/cols`, `g/labels`, `g/selection`, and `g/data: [["a" "b"] ["c"]]`
+  fills cells row by row; `on-change [...]` fires `on_cell_change` and
+  `on-select [...]` fires `on_cell_select`.
+- `pylua_idehelper` — code completion engine for editor widgets
+  (`attach editor`, `complete editor`, `detach editor`, `get_completions`,
+  `get_symbols`).
+- `pyluacompiler` — PyLua → Python transpiler. Its builtin shims (`list`,
+  `tuple`, ...) are deliberately not bound; only the entry points are:
+  `compile_pylua_to_py source output` and `compile_to_native source`.
+  CLI form: `python pyluacompiler.py script.pylua [output.py]`.
+
 ## Architecture
 
 ```
@@ -245,6 +275,10 @@ reb/
 reb.py          CLI runner
 pylua.py        PyLua interpreter (patched: `import foo.reb` support)
 pylua_gui.py    the wxPython GUI library (unchanged), used by vid.py
+pylua_richtext.py   rich text editor widget (optional; VID word `richtext`)
+pylua_sheets.py     spreadsheet grid (optional; VID words `sheet`/`datagrid`)
+pylua_idehelper.py  code completion engine (optional; `attach`, `complete`)
+pyluacompiler.py    PyLua -> Python transpiler (optional; `compile_pylua_to_py`)
 ```
 
 Status: experimental prototype. Not implemented (yet): refinements
@@ -255,5 +289,5 @@ values, error `throw`/`catch`.
 
 - `reb/` — the dialect package
 - `reb.py` — CLI runner
-- `examples/` — hello, numpy/pandas interop, VID GUI demo
-- `tests/` — pytest suite (headless; VID tested against a mock gui)
+- `examples/` — hello, numpy/pandas interop, VID GUI demo, todo apps
+- `tests/` — pytest suite (headless; VID tested against mock gui/side modules)

@@ -599,3 +599,28 @@ def _try_bind_gui(ctx):
         obj = getattr(gui, name)
         if callable(obj):
             ctx.define(name, obj)
+    # optional gui extension modules (richtext editor, spreadsheet grid,
+    # IDE completion helper); each binds independently when importable
+    for modname in ("pylua_richtext", "pylua_sheets", "pylua_idehelper"):
+        try:
+            mod = importlib.import_module(modname)
+        except ImportError:
+            continue
+        for name in dir(mod):
+            if name.startswith("_"):
+                continue
+            if ctx.has(name):
+                continue
+            obj = getattr(mod, name)
+            if callable(obj):
+                ctx.define(name, obj)
+    # pyluacompiler exposes builtin shims (list, tuple, ...) that must not
+    # leak into the dialect; bind only its transpiler entry points
+    try:
+        import pyluacompiler as _compiler
+    except ImportError:
+        pass
+    else:
+        for name in ("compile_pylua_to_py", "compile_to_native"):
+            if not ctx.has(name) and callable(getattr(_compiler, name, None)):
+                ctx.define(name, getattr(_compiler, name))

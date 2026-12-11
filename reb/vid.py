@@ -39,6 +39,28 @@ def _gui_module():
     return _GUI
 
 
+_SIDE_MODULES = {}
+_SIDE_REQUIREMENTS = {
+    "pylua_richtext": "richtext",
+    "pylua_sheets": "sheet",
+}
+
+
+def _side_module(modname):
+    mod = _SIDE_MODULES.get(modname)
+    if mod is None:
+        import importlib
+        try:
+            mod = importlib.import_module(modname)
+        except ImportError as e:
+            feature = _SIDE_REQUIREMENTS.get(modname, modname)
+            raise RebolError(
+                f"'{feature}' requires {modname}.py on the path "
+                f"(needs wxPython): {e}")
+        _SIDE_MODULES[modname] = mod
+    return mod
+
+
 def do_events():
     gui = _gui_module()
     _enter_mainloop(gui)
@@ -84,6 +106,10 @@ _FACE_GETTERS = {
     "dropdown": {"text": "dropdown_get", "value": "dropdown_get",
                  "selected": "dropdown_selected_index"},
     "table": {"selected": "table_selected"},
+    "richtext": {"text": "richtext_get_text", "value": "richtext_get_text",
+                 "html": "richtext_get_html", "rtf": "richtext_get_rtf"},
+    "datagrid": {"rows": "get_row_count", "cols": "get_col_count",
+                 "selection": "get_selection"},
 }
 _FACE_SETTERS = {
     "label": {"text": "label_text"},
@@ -98,7 +124,24 @@ _FACE_SETTERS = {
     "dropdown": {"text": "dropdown_set", "value": "dropdown_set",
                  "items": "dropdown_items"},
     "table": {"data": "table_rows", "rows": "table_rows"},
+    "richtext": {"text": "richtext_set_text", "value": "richtext_set_text",
+                 "html": "richtext_set_html", "rtf": "richtext_set_rtf"},
+    "datagrid": {"rows": "set_row_count", "cols": "set_col_count",
+                 "labels": "set_col_labels"},
 }
+# face kinds whose getter/setter functions live in a side module
+# instead of pylua_gui
+_FACE_MODULES = {
+    "richtext": "pylua_richtext",
+    "datagrid": "pylua_sheets",
+}
+
+
+def _face_module(kind):
+    modname = _FACE_MODULES.get(kind)
+    if modname is None:
+        return _gui_module()
+    return _side_module(modname)
 
 
 def face_getattr(widget, name):
@@ -108,7 +151,7 @@ def face_getattr(widget, name):
     getter = _FACE_GETTERS.get(kind, {}).get(name)
     if getter is None:
         return MISSING
-    fn = getattr(_gui_module(), getter, None)
+    fn = getattr(_face_module(kind), getter, None)
     if fn is None:
         return MISSING
     try:
@@ -124,10 +167,17 @@ def face_setattr(widget, name, value):
     kind = _FACE_KINDS.get(id(widget))
     if kind is None:
         return False
+    if kind == "datagrid" and name == "data" and isinstance(value, Block):
+        mod = _side_module("pylua_sheets")
+        for r, row in enumerate(value):
+            cells = row if isinstance(row, Block) else [row]
+            for c, val in enumerate(cells):
+                mod.set_cell(widget, r, c, val)
+        return True
     setter = _FACE_SETTERS.get(kind, {}).get(name)
     if setter is None:
         return False
-    fn = getattr(_gui_module(), setter, None)
+    fn = getattr(_face_module(kind), setter, None)
     if fn is None:
         return False
     if kind == "table" and name in ("data", "rows") and isinstance(value, Block):
@@ -149,6 +199,7 @@ class _View:
         self.last_widget = None
         self.last_kind = None
         self.menubar = None
+        self.kind_modules = {}
         self.post = []
 
     # ---------- helpers ----------
@@ -194,6 +245,8 @@ class _View:
 
     def _face(self, widget, kind):
         wid = id(widget)
+        if kind in _FACE_MODULES:
+            self.kind_modules[kind] = _side_module(_FACE_MODULES[kind])
         _FACE_KINDS[wid] = kind
         _FACE_WIDGETS[wid] = widget
         self.last_widget = widget
@@ -390,6 +443,12 @@ class _View:
             if self.last_kind == "table":
                 rows = [list(r) if isinstance(r, Block) else r for r in arg]
                 self.gui.table_rows(self.last_widget, rows)
+            elif self.last_kind == "datagrid":
+                mod = self.kind_modules["datagrid"]
+                for r, row in enumerate(arg):
+                    cells = row if isinstance(row, Block) else [row]
+                    for c, val in enumerate(cells):
+                        mod.set_cell(self.last_widget, r, c, val)
             else:
                 self._kind_fn(self.last_kind, "items")(self.last_widget,
                                                        [str(x) for x in arg])
@@ -415,8 +474,9 @@ class _View:
             mapping = {
                 "action": ("on_click", ("button", "checkbox", "label", "radio")),
                 "click": ("on_click", ("button", "checkbox", "label", "radio")),
-                "change": ("on_change", ("entry", "textarea", "slider")),
-                "select": ("on_select", ("dropdown",)),
+                "change": ("on_change", ("entry", "textarea", "slider",
+                                         "richtext", "datagrid")),
+                "select": ("on_select", ("dropdown", "datagrid")),
                 "enter": ("on_enter", ("entry",)),
             }
             if event not in mapping:
@@ -424,7 +484,31 @@ class _View:
             attr, kinds = mapping[event]
             if kind not in kinds:
                 raise RebolError(f"view: {name} not supported for '{kind}' faces")
-            getattr(gui, f"{kind}_{attr}")(self.last_widget, cb)
+            mod = self.kind_modules.get(kind, gui)
+            fn_name = f"{kind}_{attr}"
+            if mod is not gui:
+                fn_name = {"datagrid": {"change": "on_cell_change",
+                                        "select": "on_cell_select"},
+                           }.get(kind, {}).get(event, fn_name)
+            getattr(mod, fn_name)(self.last_widget, cb)
+            return i
+
+        if name in ("richtext", "rich-text"):
+            mod = _side_module("pylua_richtext")
+            arg, i = self._take_arg(i + 1, "")
+            default = arg if isinstance(arg, str) else ""
+            w = mod.richtext(self._ensure_window(), "", default)
+            self._add(w, expand=True)
+            self._face(w, "richtext")
+            return i
+
+        if name in ("sheet", "datagrid", "grid"):
+            mod = _side_module("pylua_sheets")
+            size, i = self._take_arg(i + 1, None, want=(Pair,))
+            rows, cols = (size.x, size.y) if isinstance(size, Pair) else (10, 5)
+            w = mod.datagrid(self._ensure_window(), rows, cols)
+            self._add(w, expand=True)
+            self._face(w, "datagrid")
             return i
 
         if name == "menu":

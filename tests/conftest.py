@@ -192,3 +192,124 @@ def fake_gui(monkeypatch):
     monkeypatch.setattr(vid, "_GUI", module)
     yield gui
     monkeypatch.setattr(vid, "_GUI", None)
+
+
+class FakeRichtext:
+    """Stand-in for pylua_richtext."""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.texts = {}
+        self.change_callbacks = {}
+
+    def richtext(self, parent, name="", default_val=""):
+        widget = {"kind": "richtext", "args": (parent, default_val)}
+        self.calls.append(("richtext", parent, default_val))
+        self.texts[id(widget)] = str(default_val)
+        return widget
+
+    def richtext_get_text(self, rt):
+        return self.texts.get(id(rt), "")
+
+    def richtext_set_text(self, rt, val):
+        self.texts[id(rt)] = str(val)
+        self.calls.append(("richtext_set_text", rt, val))
+
+    def richtext_get_html(self, rt):
+        return "<p>" + self.richtext_get_text(rt) + "</p>"
+
+    def richtext_set_html(self, rt, val):
+        self.calls.append(("richtext_set_html", rt, val))
+
+    def richtext_get_rtf(self, rt):
+        return "{rtf " + self.richtext_get_text(rt) + "}"
+
+    def richtext_set_rtf(self, rt, val):
+        self.calls.append(("richtext_set_rtf", rt, val))
+
+    def richtext_on_change(self, rt, callback):
+        self.change_callbacks[id(rt)] = callback
+        self.calls.append(("richtext_on_change", rt))
+
+    def richtext_bold(self, rt):
+        self.calls.append(("richtext_bold", rt))
+
+
+class FakeSheets:
+    """Stand-in for pylua_sheets."""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.cells = {}
+        self.counts = {}
+
+    def datagrid(self, parent, rows=10, cols=5, name=""):
+        widget = {"kind": "datagrid", "args": (rows, cols)}
+        self.calls.append(("datagrid", rows, cols))
+        self.counts[id(widget)] = [rows, cols]
+        return widget
+
+    def set_cell(self, grid, row, col, value):
+        self.cells[(id(grid), row, col)] = value
+        self.calls.append(("set_cell", row, col, value))
+
+    def get_cell(self, grid, row, col):
+        return self.cells.get((id(grid), row, col))
+
+    def get_row_count(self, grid):
+        return self.counts[id(grid)][0]
+
+    def get_col_count(self, grid):
+        return self.counts[id(grid)][1]
+
+    def set_row_count(self, grid, count):
+        self.counts[id(grid)][0] = int(count)
+        self.calls.append(("set_row_count", count))
+
+    def set_col_count(self, grid, count):
+        self.counts[id(grid)][1] = int(count)
+        self.calls.append(("set_col_count", count))
+
+    def set_col_labels(self, grid, labels):
+        self.calls.append(("set_col_labels", [str(x) for x in labels]))
+
+    def get_selection(self, grid):
+        return (0, 0)
+
+    def on_cell_change(self, grid, callback):
+        self.calls.append(("on_cell_change", grid))
+
+    def on_cell_select(self, grid, callback):
+        self.calls.append(("on_cell_select", grid))
+
+
+class FakeIdeHelper:
+    """Stand-in for pylua_idehelper."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    def attach(self, editor, auto_trigger=True):
+        self.calls.append(("attach", editor, auto_trigger))
+
+    def detach(self, editor):
+        self.calls.append(("detach", editor))
+
+    def complete(self, editor):
+        self.calls.append(("complete", editor))
+
+
+@pytest.fixture()
+def side_modules(fake_gui, monkeypatch):
+    """Inject fake pylua_richtext / pylua_sheets / pylua_idehelper modules."""
+    import sys
+    calls = fake_gui.calls
+    rt, sheets, ide = FakeRichtext(calls), FakeSheets(calls), FakeIdeHelper(calls)
+    fake_gui.richtext = rt
+    fake_gui.sheets = sheets
+    monkeypatch.setitem(sys.modules, "pylua_richtext", rt)
+    monkeypatch.setitem(sys.modules, "pylua_sheets", sheets)
+    monkeypatch.setitem(sys.modules, "pylua_idehelper", ide)
+    vid._SIDE_MODULES.clear()
+    yield fake_gui
+    vid._SIDE_MODULES.clear()
