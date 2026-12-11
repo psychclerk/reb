@@ -32,8 +32,12 @@ def main(argv):
         if not os.path.isfile(path):
             print(f"** Error: script not found: {path}", file=sys.stderr)
             return 1
+        script = os.path.abspath(path)
+        # run from the script's own folder so relative paths (databases,
+        # output files) land next to the .reb file, not next to reb.py
+        os.chdir(os.path.dirname(script))
         try:
-            run_file(path)
+            run_file(script)
         except RebolError as e:
             print(f"** Error: {e}", file=sys.stderr)
             return 1

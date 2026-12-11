@@ -580,6 +580,7 @@ def _bind_script_info(ctx, filename):
         directory = os.path.dirname(os.path.abspath(filename))
         ctx.define("__file__", os.path.abspath(filename))
         ctx.define("__dir__", directory)
+        ctx.define("script-dir", directory)
 
 
 def _try_bind_gui(ctx):

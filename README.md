@@ -20,11 +20,16 @@ python reb.py examples/numpy.reb          # needs numpy + pandas
 python reb.py examples/todo.reb           # sqlite3 + VID todo app (wxPython)
 python reb.py examples/gui-demo.reb       # needs wxPython (pip install wxPython)
 python reb.py -e 'Rebol [] print 2 + 3'
-python -m pytest tests/                   # 30 tests, headless (GUI tested via a mock)
+python -m pytest tests/                   # test suite, headless (GUI tested via a mock)
 ```
 
 A script must start with a `Rebol [...]` dialect header; the header block is
 skipped (it can hold metadata).
+
+`reb.py` runs a script **from the script's own folder**: relative paths
+(`todo.db`, output files, ...) resolve next to the `.reb` file, no matter
+where you launched the command from. Scripts can also read the location
+explicitly via the `script-dir` word (also `__dir__` / `__file__`).
 
 ## Language
 
