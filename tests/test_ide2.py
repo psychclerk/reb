@@ -1,0 +1,71 @@
+"""Smoke tests for examples/ide2.reb (VID-declared UI) against the fake gui."""
+import os
+
+import pytest
+
+from reb.natives import run_file
+
+
+@pytest.fixture()
+def ide2_ctx(fake_gui, monkeypatch):
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), "..", "examples"))
+    return run_file("ide2.reb")
+
+
+def test_ide2_runs_headless(ide2_ctx, fake_gui):
+    kinds = [c[0] for c in fake_gui.calls]
+    assert kinds[0] == "window"
+    assert kinds[-1] == "mainloop"
+    assert "menubar" in kinds and "menu_add_submenu" in kinds
+    assert "splitter" in kinds and "splitter_split_vertical" in kinds
+    assert "tabs" in kinds and kinds.count("tabs_add") >= 1
+    assert "editor" in kinds
+    assert "table" in kinds and "table_rows" in kinds
+    assert "statusbar" in kinds
+    assert any(c[0] == "bind" and c[3] == "Ctrl+S" for c in fake_gui.calls)
+    assert "window_min_size" in kinds and "window_center" in kinds
+    # starter tab got the demo text
+    ed = next(w for w in fake_gui.widgets if w["kind"] == "editor")
+    assert "demo" in fake_gui.editor_values[id(ed)]
+    # explorer populated with 3-column rows
+    rows = [c for c in fake_gui.calls if c[0] == "table_rows"]
+    assert rows and all(len(r) == 3 for r in rows[-1][2])
+
+
+def test_ide2_uses_vid_faces_not_imperative_layout(ide2_ctx, fake_gui):
+    # the main window is declared in view []: VID creates the splitters
+    # and tabs directly with the window as ancestor
+    wins = [w for w in fake_gui.widgets if w["kind"] == "window"]
+    assert len(wins) == 1
+    sps = [w for w in fake_gui.widgets if w["kind"] == "splitter"]
+    assert len(sps) == 2
+    nbs = [w for w in fake_gui.widgets if w["kind"] == "tabs"]
+    assert len(nbs) == 1
+
+
+def test_ide2_navigator_detects_funcs(ide2_ctx, fake_gui):
+    visible = ide2_ctx.get("nav-visible")
+    entries = {e["name"]: e["kind"] for e in visible}
+    assert entries.get("demo") == "func"
+
+
+def test_ide2_tab_change_updates_status(ide2_ctx, fake_gui):
+    nb = next(w for w in fake_gui.widgets if w["kind"] == "tabs")
+    cb = fake_gui.callbacks.get(("tabs", id(nb)))
+    assert cb is not None
+    cb(nb, 0)
+    assert any("untitled1" in t for t in fake_gui.status_texts)
+
+
+def test_ide2_explorer_double_click_opens_file(ide2_ctx, fake_gui, tmp_path):
+    target = tmp_path / "probe.reb"
+    target.write_text("probe-fn: func [] [1]\n")
+    ide2_ctx.set("explorer-paths", [])
+    ide2_ctx.get("explorer-paths").append(str(target))
+    fake_gui.selected_row = 0
+    tbl = next(w for w in fake_gui.widgets if w["kind"] == "table")
+    cb = fake_gui.callbacks.get(("table_dclick", id(tbl)))
+    assert cb is not None
+    cb(tbl, 0)
+    titles = [c[2] for c in fake_gui.calls if c[0] == "tabs_add"]
+    assert "probe.reb" in titles

@@ -25,6 +25,7 @@ class FakeGui:
         self.editor_values = {}
         self.open_path_answer = ""
         self.yesno_answer = "no"
+        self.tabs_index = 0
 
     def _rec(self, name, *args):
         self.calls.append((name,) + tuple(args))
@@ -183,6 +184,12 @@ class FakeGui:
         self.calls.append(("tabs_on_change", nb))
         if callback is not None:
             self.callbacks[("tabs", id(nb))] = callback
+
+    def tabs_selected(self, nb):
+        return self.tabs_index
+
+    def splitter_split_horizontal(self, sp, top, bottom, sash=200):
+        self.calls.append(("splitter_split_horizontal", sp, top, bottom, sash))
 
     def splitter(self, parent, orientation="horizontal"):
         return self._rec("splitter", parent, orientation)

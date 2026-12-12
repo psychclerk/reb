@@ -129,7 +129,10 @@ def _foreach(ctx, args):
     for item in items:
         ctx.set(name, item)
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -141,7 +144,10 @@ def _repeat(ctx, args):
     for i in range(1, int(count) + 1):
         ctx.set(name, i)
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -151,7 +157,10 @@ def _loop(ctx, args):
     last = NONE
     for _ in range(int(count)):
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -160,7 +169,10 @@ def _while(ctx, args):
     cond_block, body = args
     ev = ctx.eval_ref
     while truthy(ev.do_block(cond_block, ctx)):
-        ev.do_block(body, ctx)
+        try:
+            ev.do_block(body, ctx)
+        except BreakSignal:
+            break
     return NONE
 
 
@@ -169,7 +181,10 @@ def _until(ctx, args):
     body = args[0]
     ev = ctx.eval_ref
     while True:
-        if truthy(ev.do_block(body, ctx)):
+        try:
+            if truthy(ev.do_block(body, ctx)):
+                return NONE
+        except BreakSignal:
             return NONE
 
 
@@ -177,7 +192,10 @@ def _until(ctx, args):
 def _forever(ctx, args):
     ev = ctx.eval_ref
     while True:
-        ev.do_block(args[0], ctx)
+        try:
+            ev.do_block(args[0], ctx)
+        except BreakSignal:
+            break
     return NONE
 
 

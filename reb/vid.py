@@ -11,9 +11,13 @@ Example:
         button "Quit"  [ quit ]
     ]
 
-Layout words: window, panel, across, below, return.
-Widget words: text, field, area, button, check, radio, drop, slider,
-progress, table. `do [...]` runs a block after layout, before events.
+Layout words: window, panel (with optional body block), across, below,
+return, splitter (with a body block of exactly two panels), tabs.
+Widget words: text, field, area, editor, button, check, radio, drop,
+slider, progress, table. `do [...]` runs a block after layout, before
+events.
+
+Window modifiers: min-size <pair>, center.
 Attribute words apply to the most recent widget: size, color, bg, tooltip,
 columns, data, on-click, on-change, on-select, on-enter. For tables,
 data sets the rows; for dropdowns, the items.
@@ -108,6 +112,7 @@ _VID_KEYWORDS = {
     "size", "color", "bg", "tooltip", "columns", "data", "do", "menu",
     "statusbar", "quit", "richtext", "rich-text", "sheet", "datagrid",
     "grid", "item", "menu-item", "separator", "submenu",
+    "tabs", "splitter", "editor", "min-size", "center",
 }
 
 _FACE_KINDS = {}
@@ -123,6 +128,11 @@ _FACE_GETTERS = {
     "dropdown": {"text": "dropdown_get", "value": "dropdown_get",
                  "selected": "dropdown_selected_index"},
     "table": {"selected": "table_selected"},
+    "editor": {"text": "editor_get_text", "value": "editor_get_text",
+               "cursor": "editor_get_cursor",
+               "modified": "editor_get_modified",
+               "selection": "editor_get_selected_text"},
+    "tabs": {"selected": "tabs_selected", "count": "tabs_count"},
     "richtext": {"text": "richtext_get_text", "value": "richtext_get_text",
                  "html": "richtext_get_html", "rtf": "richtext_get_rtf"},
     "datagrid": {"rows": "get_row_count", "cols": "get_col_count",
@@ -141,6 +151,11 @@ _FACE_SETTERS = {
     "dropdown": {"text": "dropdown_set", "value": "dropdown_set",
                  "items": "dropdown_items"},
     "table": {"data": "table_rows", "rows": "table_rows"},
+    "editor": {"text": "editor_set_text", "value": "editor_set_text",
+               "theme": "editor_set_theme",
+               "language": "editor_set_language",
+               "readonly": "editor_set_readonly",
+               "modified": "editor_set_modified"},
     "richtext": {"text": "richtext_set_text", "value": "richtext_set_text",
                  "html": "richtext_set_html", "rtf": "richtext_set_rtf"},
     "datagrid": {"rows": "set_row_count", "cols": "set_col_count",
@@ -219,6 +234,8 @@ class _View:
         self.menubar = None
         self.kind_modules = {}
         self.post = []
+        # stack of (splitter-widget, [child panels]) for nested splitters
+        self._splitter_stack = []
 
     # ---------- helpers ----------
 
@@ -288,24 +305,32 @@ class _View:
     # ---------- walker ----------
 
     def run(self):
-        i = 0
-        n = len(self.block)
-        while i < n:
-            v = self.block[i]
-            if isinstance(v, SetWord):
-                self.pending_name = v.name
-                i += 1
-                continue
-            if isinstance(v, Block):
-                raise RebolError("view: unexpected block; blocks must follow "
-                                 "a widget or on-* word")
-            if not isinstance(v, Word):
-                raise RebolError(f"view: unexpected value {v!r}")
-            i = self._handle(v, i)
+        self._walk(self.block)
         self._ensure_window()
         for body in self.post:
             self.ctx.eval_ref.do_block(body, self.ctx)
         return self.win
+
+    def _walk(self, block):
+        saved = self.block
+        self.block = block
+        try:
+            i = 0
+            n = len(block)
+            while i < n:
+                v = block[i]
+                if isinstance(v, SetWord):
+                    self.pending_name = v.name
+                    i += 1
+                    continue
+                if isinstance(v, Block):
+                    raise RebolError("view: unexpected block; blocks must "
+                                     "follow a widget or on-* word")
+                if not isinstance(v, Word):
+                    raise RebolError(f"view: unexpected value {v!r}")
+                i = self._handle(v, i)
+        finally:
+            self.block = saved
 
     def _handle(self, word, i):
         name = word.name
@@ -326,15 +351,108 @@ class _View:
 
         if name == "panel":
             self._ensure_window()
+            body, j = self._take_arg(i + 1, None, want=(Block,))
+            in_split_top = (bool(self._splitter_stack)
+                            and self.parent is self._splitter_stack[-1][0])
             pnl = gui.panel(self.parent)
             sizer = gui.layout_vertical(pnl)
             gui.layout_set_top(pnl, sizer)
-            self.stack.append((self.parent, self.cur))
-            self.gui.layout_add(self.cur, pnl, padding=5, expand=True, proportion=1)
-            self.parent = pnl
-            self.cur = sizer
+            if self.cur is not None:
+                self.gui.layout_add(self.cur, pnl, padding=5, expand=True,
+                                    proportion=1)
             self._bind(pnl)
             self._face(pnl, "panel")
+            if in_split_top:
+                self._splitter_stack[-1][1].append(pnl)
+            if isinstance(body, Block):
+                saved = (self.parent, self.cur)
+                mark = len(self.stack)
+                self.parent = pnl
+                self.cur = sizer
+                self._walk(body)
+                self.parent, self.cur = saved
+                del self.stack[mark:]
+                return j
+            self.stack.append((self.parent, self.cur))
+            self.parent = pnl
+            self.cur = sizer
+            return i + 1
+
+        if name == "tabs":
+            self._ensure_window()
+            nb = gui.tabs(self._container())
+            if self.cur is not None:
+                gui.layout_add(self.cur, nb, padding=0, expand=True,
+                               proportion=1)
+            self._bind(nb)
+            self._face(nb, "tabs")
+            return i + 1
+
+        if name == "splitter":
+            self._ensure_window()
+            orient, i = self._take_arg(i + 1, "vertical", want=(str,))
+            sash, i = self._take_arg(i, None, want=(int,))
+            body, i = self._take_arg(i, None, want=(Block,))
+            if not isinstance(body, Block):
+                raise RebolError("view: splitter expects an orientation and "
+                                 "a block containing two panels")
+            sp = gui.splitter(self.parent, str(orient))
+            if self.cur is not None:
+                gui.layout_add(self.cur, sp, padding=0, expand=True,
+                               proportion=1)
+            self._bind(sp)
+            self._face(sp, "splitter")
+            self._splitter_stack.append((sp, []))
+            saved = (self.parent, self.cur)
+            mark = len(self.stack)
+            self.parent = sp
+            self.cur = None
+            try:
+                self._walk(body)
+            finally:
+                self.parent, self.cur = saved
+                del self.stack[mark:]
+                _sp, kids = self._splitter_stack.pop()
+            if len(kids) != 2:
+                raise RebolError("view: splitter body must contain exactly "
+                                 "two panels")
+            pos = sash if isinstance(sash, int) and not isinstance(sash, bool) \
+                else 200
+            if str(orient).startswith("v"):
+                gui.splitter_split_vertical(sp, kids[0], kids[1], pos)
+            else:
+                gui.splitter_split_horizontal(sp, kids[0], kids[1], pos)
+            return i
+
+        if name == "editor":
+            self._ensure_window()
+            arg, i = self._take_arg(i + 1, "")
+            default = arg if isinstance(arg, str) else ""
+            lang, i = self._take_arg(i, "text", want=(str,))
+            w = gui.editor(self._container(), default, "qbasic", str(lang),
+                           "Consolas", 12)
+            self._add(w, expand=True)
+            self._face(w, "editor")
+            return i
+
+        if name == "min-size":
+            self._ensure_window()
+            arg, i = self._take_arg(i + 1)
+            if isinstance(arg, Pair):
+                gui.window_min_size(self.win, arg.x, arg.y)
+            elif isinstance(arg, int) and not isinstance(arg, bool):
+                h, i = self._take_arg(i, None, want=(int,))
+                if not isinstance(h, int) or isinstance(h, bool):
+                    raise RebolError("view: min-size expects a pair like "
+                                     "950x600 or two integers")
+                gui.window_min_size(self.win, arg, h)
+            else:
+                raise RebolError("view: min-size expects a pair like 950x600")
+            return i
+
+        if name == "center":
+            self._ensure_window()
+            gui.window_center(self.win)
             return i + 1
 
         if name == "across":
@@ -390,7 +508,7 @@ class _View:
             cb = None
             if isinstance(action, Block):
                 body, ctx = action, self.ctx
-                cb = lambda _w=None, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
+                cb = lambda *_a, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
             w = gui.button(self._container(), str(label), cb)
             self._add(w)
             self._face(w, "button")
@@ -509,13 +627,15 @@ class _View:
             if not isinstance(arg, Block):
                 raise RebolError(f"view: {name} expects an action block")
             body, ctx = arg, self.ctx
-            cb = lambda _w=None, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
+            cb = lambda *_a, _b=body, _c=ctx: _c.eval_ref.do_block(_b, _c)
             kind = self.last_kind
             mapping = {
                 "action": ("on_click", ("button", "checkbox", "label", "radio")),
                 "click": ("on_click", ("button", "checkbox", "label", "radio")),
                 "change": ("on_change", ("entry", "textarea", "slider",
-                                         "richtext", "datagrid")),
+                                         "richtext", "datagrid", "tabs",
+                                         "editor")),
+                "cursor": ("on_cursor", ("editor",)),
                 "select": ("on_select", ("dropdown", "datagrid", "table")),
                 "double-click": ("on_double_click", ("table",)),
                 "dclick": ("on_double_click", ("table",)),
@@ -585,9 +705,11 @@ class _View:
     def _walk_menu(self, mnu, body):
         i = 0
         n = len(body)
+        pending = None
         while i < n:
             v = body[i]
             if isinstance(v, SetWord):
+                pending = v.name
                 i += 1
                 continue
             if not isinstance(v, Word):
@@ -602,8 +724,11 @@ class _View:
                 cb = None
                 if isinstance(action, Block):
                     b, c = action, self.ctx
-                    cb = lambda _w=None, _b=b, _c=c: _c.eval_ref.do_block(_b, _c)
-                self.gui.menu_add(mnu, str(label), cb)
+                    cb = lambda *_a, _b=b, _c=c: _c.eval_ref.do_block(_b, _c)
+                res = self.gui.menu_add(mnu, str(label), cb)
+                if pending is not None:
+                    self.ctx.set(pending, res)
+                    pending = None
             elif name == "submenu":
                 title, i = self._take_from(body, i + 1, "", want=(str,))
                 sub_body, i = self._take_from(body, i, None, want=(Block,))
@@ -611,6 +736,9 @@ class _View:
                     raise RebolError("view: submenu expects a title and a "
                                      "block of items")
                 sub = self.gui.menu_add_submenu(mnu, str(title))
+                if pending is not None:
+                    self.ctx.set(pending, sub)
+                    pending = None
                 if sub is not None:
                     self._walk_menu(sub, sub_body)
             else:
