@@ -334,6 +334,10 @@ def fake_gui(monkeypatch):
                 return getattr(gui, name)
             raise AttributeError(name)
 
+        def __dir__(self):
+            return list(super().__dir__()) + [
+                n for n in dir(gui) if not n.startswith("_")]
+
     module = FakeModule("pylua_gui")
     monkeypatch.setitem(sys.modules, "pylua_gui", module)
     monkeypatch.setattr(vid, "_GUI", module)

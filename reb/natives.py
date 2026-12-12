@@ -1,8 +1,11 @@
 """Global context: native words for the reb dialect."""
 import importlib
 import os
+import re
 
-from .evaluator import Context, Evaluator, Native, make_function
+from .evaluator import (
+    Context, Evaluator, GuiFamily, Native, make_function,
+)
 from .lexer import lex
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Paren, Path, RebolError,
@@ -954,14 +957,26 @@ def _try_bind_gui(ctx):
     ctx.define("gui", gui)
     # expose every public gui function as a word (entry_get, table_rows,
     # label_text, ...); natives and user bindings keep precedence
+    bound_raw = {}
+    families = set()
     for name in dir(gui):
         if name.startswith("_"):
             continue
-        if ctx.has(name):
+        obj = getattr(gui, name, None)
+        if not callable(obj):
             continue
-        obj = getattr(gui, name)
-        if callable(obj):
+        if "_" in name:
+            families.add(name.split("_", 1)[0])
+        elif not ctx.has(name):
             ctx.define(name, obj)
+            bound_raw[name] = obj
+    # expose every family as a path object: statusbar/set-text,
+    # editor/set-theme, tabs/select ... (family_verb -> family/verb)
+    for fam in sorted(families):
+        if fam in bound_raw:
+            ctx.vars[fam] = GuiFamily(gui, fam)
+        elif not ctx.has(fam):
+            ctx.define(fam, GuiFamily(gui, fam))
     # optional gui extension modules (richtext editor, spreadsheet grid,
     # IDE completion helper); each binds independently when importable
     for logical in ("richtext", "sheets", "idehelper"):

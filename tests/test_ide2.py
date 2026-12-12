@@ -96,3 +96,30 @@ def test_ide2_menu_labels_carets_parsed(fake_gui, ide2_ctx):
     tabs = [c[2] for c in fake_gui.calls if c[0] == "menu_add"]
     assert any("\t" in t for t in tabs)
     assert not any("^t" in t for t in tabs)
+
+
+def test_gui_family_path_verbs(fake_gui, monkeypatch):
+    # reb exposes gui families as path objects:
+    # statusbar/set-text sb "x" 0  instead of  statusbar_set_text sb "x" 0
+    from reb.natives import run_source
+    ctx = run_source("""
+Rebol []
+win: window "t" 300x200
+sb: statusbar win 2
+statusbar/settext sb "run-together" 0
+statusbar/set-text sb "hyphen" 1
+ed: editor win "abc" "qbasic" "reb" "Consolas" 12
+editor/settheme ed "dark"
+nb: tabs win
+tabs/select nb 0
+tabs/set-title nb 0 "tab1"
+""")
+    calls = fake_gui.calls
+    sts = [c for c in calls if c[0] == "statusbar_set_text"]
+    assert [c[2] for c in sts] == ["run-together", "hyphen"]
+    assert any(c[0] == "editor_set_theme" and c[2] == "dark" for c in calls)
+    assert any(c[0] == "tabs_select" and c[2] == 0 for c in calls)
+    assert any(c[0] == "tabs_set_title" and c[3] == "tab1" for c in calls)
+    # the family word itself still calls the base function
+    run_source('Rebol []\neditor win "" "qbasic" "reb" "Consolas" 12\n', ctx=ctx)
+    assert sum(1 for c in calls if c[0] == "editor") == 2
