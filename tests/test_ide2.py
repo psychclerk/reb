@@ -69,3 +69,30 @@ def test_ide2_explorer_double_click_opens_file(ide2_ctx, fake_gui, tmp_path):
     cb(tbl, 0)
     titles = [c[2] for c in fake_gui.calls if c[0] == "tabs_add"]
     assert "probe.reb" in titles
+
+
+def test_ide2_tab_title_survives_sync_page_change(ide2_ctx, fake_gui, monkeypatch):
+    # wx fires the notebook page-changed callback synchronously inside
+    # SetSelection; refresh-navigator must not leak a symbol name into
+    # the tab title that new-tab sets right after tabs_select.
+    orig_select = type(fake_gui).tabs_select
+
+    def selecting(nb, idx):
+        orig_select(fake_gui, nb, idx)
+        cb = fake_gui.callbacks.get(("tabs", id(nb)))
+        if cb is not None:
+            cb(nb, idx)
+
+    monkeypatch.setattr(fake_gui, "tabs_select", selecting)
+    gui_calls = fake_gui.calls
+    gui_calls.clear()
+    from reb.natives import run_source
+    run_source('Rebol []\nopen-path "ide2.reb"\n', ctx=ide2_ctx)
+    titles = [c[3] for c in gui_calls if c[0] == "tabs_set_title"]
+    assert titles and titles[-1] == "ide2.reb"
+
+
+def test_ide2_menu_labels_carets_parsed(fake_gui, ide2_ctx):
+    tabs = [c[2] for c in fake_gui.calls if c[0] == "menu_add"]
+    assert any("\t" in t for t in tabs)
+    assert not any("^t" in t for t in tabs)

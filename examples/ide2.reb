@@ -244,8 +244,10 @@ new-tab: func [path text] [
     append open-tabs t
 
     active-index: (length? open-tabs) - 1
-    tabs_select notebook active-index
+    ; set the title before tabs_select: the page-changed event fires
+    ; synchronously and refresh-navigator clobbers the global 'name'
     tabs_set_title notebook active-index name
+    tabs_select notebook active-index
     update-status
     refresh-navigator
     return t
@@ -851,7 +853,7 @@ refresh-navigator: func [] [
         if not none? m [
             trimmed: trim line
             if (first trimmed) <> ";" [
-                name: (m/group 1)
+                sym-name: (m/group 1)
                 head: (m/group 2)
                 either any [head = "[" head = "{"] [
                     kind-str: "block"
@@ -859,7 +861,7 @@ refresh-navigator: func [] [
                     kind-str: "func"
                 ]
                 d: dict []
-                d/name: name
+                d/name: sym-name
                 d/kind: kind-str
                 d/line: line-no
                 append nav-syms d
