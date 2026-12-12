@@ -276,46 +276,79 @@ COMMON_MODULE_NAMES = sorted(MODULE_ATTRIBUTES.keys()) + [
 
 REBOL_KEYWORDS = [
     "Rebol",
+    # control / structure
     "func", "function", "does", "has",
-    "if", "either", "unless", "while", "until", "loop", "foreach",
-    "repeat", "forever", "for",
-    "case", "switch", "default",
-    "try", "catch", "throw", "attempt",
-    "break", "continue", "return", "exit",
-    "do", "do-events", "reduce", "compose", "also",
+    "if", "either", "while", "until", "loop", "foreach",
+    "repeat", "forever",
+    "case", "switch", "switch/default",
+    "catch", "throw", "attempt",
+    "break", "return",
+    "do", "do-events", "reduce", "compose",
     "and", "or", "not", "all", "any",
     "true", "false", "none", "on", "off",
-    "self", "use",
-    # VID face styles (highlighted like keywords inside view blocks)
-    "view", "across", "below", "return", "at", "space",
-    "panel", "text", "field", "entry", "area", "textarea", "table",
-    "listview", "button", "check", "radio", "drop", "drop-down",
-    "dropdown", "slider", "progress", "richtext", "sheet", "datagrid",
-    "menu", "menu-item", "submenu", "separator", "statusbar",
-    "item", "columns", "data", "size", "color", "bg", "tooltip",
+    # VID dialect: windows, layout and faces
+    "view", "window", "panel", "title", "min-size", "center",
+    "across", "below", "space", "pad",
+    "tabs", "splitter", "editor", "text", "field", "entry",
+    "area", "textarea", "table", "listview", "grid", "text-list",
+    "drop-list", "drop-down", "dropdown", "button", "btn",
+    "check", "radio", "slider", "progress", "richtext",
+    "rich-text", "sheet", "datagrid", "base", "box", "image",
+    "bold", "label", "lab", "fld", "txt",
+    "menu", "submenu", "menu-item", "item", "separator",
+    "statusbar", "columns", "data", "size", "color", "bg",
+    "tooltip", "quit",
 ]
 
 REBOL_BUILTINS = [
     "print", "prin", "probe", "mold", "form", "to-string", "to-block",
-    "to-integer", "to-decimal", "join", "rejoin", "reform",
+    "to-integer", "to-decimal", "join", "rejoin",
     "copy", "append", "insert", "remove", "clear", "replace",
-    "find", "select", "pick", "poke", "put",
-    "first", "second", "third", "last", "next", "back", "head", "tail",
-    "length?", "empty?", "index?", "offset?",
-    "sort", "reverse", "unique", "exclude", "union", "intersect",
-    "difference",
+    "find", "select", "pick", "put",
+    "first", "second", "third", "last",
+    "length?", "empty?",
+    "sort", "reverse", "unique",
     "trim", "lowercase", "uppercase",
-    "load", "save", "read", "write",
-    "set", "get", "make", "dict",
+    "load", "read", "write",
+    "set", "get", "dict", "import",
     "type?", "none?", "logic?", "integer?", "decimal?", "string?",
-    "block?", "word?", "file?", "date?", "bitset?",
-    "absolute", "add", "subtract", "multiply", "divide", "negate",
-    "power", "round", "random", "modulo", "remainder",
-    "min", "max", "sum",
-    "comment", "error?", "throw", "wait", "now",
+    "block?", "word?",
+    "absolute", "negate", "power", "random",
+    "mod", "min", "max",
+    "comment",
 ]
 
 REBOL_CONSTANTS = ["none", "true", "false", "on", "off"]
+
+# VID color words (reb/vid.py REBOL_COLORS)
+REBOL_COLORS = [
+    "aqua", "beige", "black", "blue", "brick", "brown", "coal",
+    "coffee", "cyan", "forest", "gold", "gray", "green", "grey",
+    "ivory", "khaki", "lavender", "leaf", "lime", "linen",
+    "magenta", "maroon", "mint", "navy", "olive", "orange",
+    "pink", "purple", "red", "sage", "silver", "snow", "steel",
+    "tan", "teal", "violet", "white", "yellow",
+]
+
+_RUNTIME_WORDS_CACHE = None
+
+
+def runtime_words():
+    """Words that exist at runtime beyond the static lists: gui helper
+    functions (tabs_add, editor_set_theme, ...) and any natives added to
+    the interpreter after this file was written. Cached; empty when the
+    reb package is not importable."""
+    global _RUNTIME_WORDS_CACHE
+    if _RUNTIME_WORDS_CACHE is None:
+        words = set()
+        try:
+            from reb.natives import make_global_context
+            ctx = make_global_context()
+            words.update(str(k) for k in ctx.vars.keys())
+        except Exception:
+            pass
+        _RUNTIME_WORDS_CACHE = sorted(words)
+    return _RUNTIME_WORDS_CACHE
 
 
 def get_rebol_keywords():
@@ -327,6 +360,9 @@ def get_rebol_builtins():
     """Space-separated string of reb dialect builtins for Scintilla."""
     all_b = set(REBOL_BUILTINS)
     all_b.update(REBOL_CONSTANTS)
+    all_b.update(REBOL_COLORS)
+    all_b.update(runtime_words())
+    all_b.difference_update(REBOL_KEYWORDS)
     return " ".join(sorted(all_b))
 
 
@@ -344,9 +380,12 @@ def reb_symbols(source):
 
 
 def reb_completion_words(source):
-    """Completion list for a reb document: keywords, builtins, user words."""
+    """Completion list for a reb document: keywords, builtins, colors,
+    runtime gui words and user words."""
     words = list(REBOL_KEYWORDS)
     words.extend(REBOL_BUILTINS)
+    words.extend(REBOL_COLORS)
+    words.extend(runtime_words())
     words.extend(reb_symbols(source or ""))
     seen = set()
     out = []
