@@ -1013,7 +1013,8 @@ demo: func [x] [
 title-str: rejoin [APP-NAME "  " VERSION]
 
 view [
-    win: window title-str 1280x820
+    title title-str
+    win: window 1280x820
     min-size 950x600
     center
 
@@ -1056,29 +1057,29 @@ view [
     ]
 
     toolbar: panel [
-        across
-        button "New" [on-new] size 56x26
-        button "Open" [on-open] size 56x26
-        button "Save" [on-save] size 56x26
-        button "Save As" [on-save-as] size 72x26
-        button "Close Tab" [on-close-tab] size 82x26
-        button "Find/Replace" [show-find-dialog] size 100x26
-        button "Run" [on-run] size 52x26
-        button "Run Silent" [on-run-silent] size 84x26
-        button "Run JIT" [on-run-jit] size 72x26
-        button "Refresh" [on-refresh-editor] size 68x26
+        across 2
+        button "New" [on-new] 56x26
+        button "Open" [on-open] 56x26
+        button "Save" [on-save] 56x26
+        button "Save As" [on-save-as] 72x26
+        button "Close Tab" [on-close-tab] 82x26
+        button "Find/Replace" [show-find-dialog] 100x26
+        button "Run" [on-run] 52x26
+        button "Run Silent" [on-run-silent] 84x26
+        button "Run JIT" [on-run-jit] 72x26
+        button "Refresh" [on-refresh-editor] 68x26
     ]
 
     main-split: splitter "vertical" 240 [
         panel [
-            across
-            button "Back" [on-back] size 44x26
-            button "Fwd" [on-forward] size 44x26
-            button "Up" [on-up] size 40x26
-            button "Home" [on-home] size 52x26
-            button "Refresh" [on-refresh-explorer] size 68x26
-            below
-            path-label: text here
+            across 2
+            button "Back" [on-back] 46x26
+            button "Fwd" [on-forward] 46x26
+            button "Up" [on-up] 42x26
+            button "Home" [on-home] 54x26
+            button "Refresh" [on-refresh-explorer] 70x26
+            below 4
+            path-label: text here bold
             file-table: table ["Name" "Type" "Size"]
                 on-select [on-file-select-ev]
                 on-double-click [on-file-dclick-ev]
@@ -1090,9 +1091,9 @@ view [
                         on-change [on-tab-change]
                 ]
                 panel [
-                    nav-hdr: text "FUNCTIONS"
+                    nav-hdr: text "FUNCTIONS" bold
                     nav-filter: field "" on-change [refresh-navigator]
-                    nav-table: table ["Name" "Kind" "Line"]
+                    nav-table: table ["Name" "Kind" "Line"] 220
                         on-double-click [on-nav-activate-ev]
                 ]
             ]
@@ -1104,8 +1105,6 @@ view [
     do [
         splitter_min_size main-split 160
         splitter_min_size inner-split 160
-        label_bold path-label (true)
-        label_bold nav-hdr (true)
         table_column_width file-table 0 200
         table_column_width file-table 1 100
         table_column_width file-table 2 80
