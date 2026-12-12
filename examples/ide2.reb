@@ -427,13 +427,13 @@ build-run-info: func [] [
         return none
     ]
     script-path: os/path/abspath (to-string t/path)
-    info: dict []
-    info/python: to-string sys/executable
-    info/rebpy: os/path/abspath REB-PY
-    info/script: script-path
-    info/cwd: os/path/dirname script-path
-    info/name: os/path/basename script-path
-    return info
+    run-info: dict []
+    run-info/python: to-string sys/executable
+    run-info/rebpy: os/path/abspath REB-PY
+    run-info/script: script-path
+    run-info/cwd: os/path/dirname script-path
+    run-info/name: os/path/basename script-path
+    return run-info
 ]
 
 run-capture: func [cmd-str] [
@@ -465,21 +465,21 @@ add-output-tab: func [title out] [
 ]
 
 on-run: func [] [
-    info: build-run-info
-    if none? info [return none]
+    run-info: build-run-info
+    if none? run-info [return none]
     launched: false
 
     either sys/platform/startswith "win" [
         res: attempt [subprocess/Popen (rejoin [
-            {cmd /c start "reb run" /D } (shq info/cwd)
-            { cmd /k call } (shq info/python) " " (shq info/rebpy) " " (shq info/script)])]
+            {cmd /c start "reb run" /D } (shq run-info/cwd)
+            { cmd /k call } (shq run-info/python) " " (shq run-info/rebpy) " " (shq run-info/script)])]
         if not none? res [
             launched: true
         ]
     ] [
         either sys/platform = "darwin" [
-            shell-cmd: rejoin ["cd " (shq info/cwd) " && " (shq info/python)
-                " " (shq info/rebpy) " " (shq info/script)
+            shell-cmd: rejoin ["cd " (shq run-info/cwd) " && " (shq run-info/python)
+                " " (shq run-info/rebpy) " " (shq run-info/script)
                 "; echo; echo '=== Script finished ==='"]
             e1: shell-cmd/replace "\" "\\"
             e2: e1/replace "^"" "\^""
@@ -489,8 +489,8 @@ on-run: func [] [
                 launched: true
             ]
         ] [
-            shell-cmd: rejoin ["cd " (shq info/cwd) " && " (shq info/python)
-                " " (shq info/rebpy) " " (shq info/script)
+            shell-cmd: rejoin ["cd " (shq run-info/cwd) " && " (shq run-info/python)
+                " " (shq run-info/rebpy) " " (shq run-info/script)
                 "; echo; echo '=== Script finished ==='; "
                 "read -n 1 -s -r -p 'Press any key to close...'; echo"]
             terminals: reduce [
@@ -515,8 +515,8 @@ on-run: func [] [
     ]
 
     if not launched [
-        out: run-capture (rejoin ["cd " (shq info/cwd) " && " (shq info/python)
-            " " (shq info/rebpy) " " (shq info/script) " 2>&1"])
+        out: run-capture (rejoin ["cd " (shq run-info/cwd) " && " (shq run-info/python)
+            " " (shq run-info/rebpy) " " (shq run-info/script) " 2>&1"])
         out: strip-ansi out
         if (out/strip) = "" [
             out: "(no output)"
@@ -526,16 +526,16 @@ on-run: func [] [
     ]
 
     if launched [
-        set-status (rejoin ["Running " info/name])
+        set-status (rejoin ["Running " run-info/name])
     ]
 ]
 
 on-run-silent: func [] [
-    info: build-run-info
-    if none? info [return none]
-    set-status (rejoin ["Running " info/name " (silent)..."])
-    cmd: rejoin ["cd " (shq info/cwd) " && " (shq info/python)
-        " " (shq info/rebpy) " " (shq info/script) " 2>&1"]
+    run-info: build-run-info
+    if none? run-info [return none]
+    set-status (rejoin ["Running " run-info/name " (silent)..."])
+    cmd: rejoin ["cd " (shq run-info/cwd) " && " (shq run-info/python)
+        " " (shq run-info/rebpy) " " (shq run-info/script) " 2>&1"]
     res: attempt [run-capture cmd]
     either none? res [
         error "Run failed" "Could not run the script."
@@ -545,17 +545,17 @@ on-run-silent: func [] [
         if (out/strip) = "" [
             out: "(Script finished successfully with no output)"
         ]
-        add-output-tab (rejoin ["Output: " info/name]) out
-        set-status (rejoin ["Finished running " info/name])
+        add-output-tab (rejoin ["Output: " run-info/name]) out
+        set-status (rejoin ["Finished running " run-info/name])
     ]
 ]
 
 on-run-jit: func [] [
-    info: build-run-info
-    if none? info [return none]
-    set-status (rejoin ["Running " info/name " (JIT)..."])
-    cmd: rejoin ["cd " (shq info/cwd) " && " (shq info/python)
-        " " (shq info/rebpy) " --jit " (shq info/script) " 2>&1"]
+    run-info: build-run-info
+    if none? run-info [return none]
+    set-status (rejoin ["Running " run-info/name " (JIT)..."])
+    cmd: rejoin ["cd " (shq run-info/cwd) " && " (shq run-info/python)
+        " " (shq run-info/rebpy) " --jit " (shq run-info/script) " 2>&1"]
     res: attempt [run-capture cmd]
     either none? res [
         error "JIT run failed" "Could not run the script."
@@ -565,8 +565,8 @@ on-run-jit: func [] [
         if (out/strip) = "" [
             out: "(Script finished successfully with no output)"
         ]
-        add-output-tab (rejoin ["JIT Output: " info/name]) out
-        set-status (rejoin ["Finished running " info/name " (JIT)"])
+        add-output-tab (rejoin ["JIT Output: " run-info/name]) out
+        set-status (rejoin ["Finished running " run-info/name " (JIT)"])
     ]
 ]
 
