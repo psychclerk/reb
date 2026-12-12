@@ -213,3 +213,23 @@ def test_vid_at_and_origin_rejected(fake_gui):
         run_source('view [ window "x" at 10x10 button "b" [] ]')
     with pytest.raises(RebolError):
         run_source('view [ window "x" origin 0x0 button "b" [] ]')
+
+
+def test_vid_panel_expand_follows_content(fake_gui):
+    run_source("""
+Rebol []
+view [
+    win: window 400x300
+    bar: panel [
+        across
+        button "ok" []
+    ]
+    body: panel [
+        t: table ["A"] on-select []
+    ]
+]
+""")
+    adds = [c for c in fake_gui.calls if c[0] == "layout_add"]
+    panel_adds = [c for c in adds if isinstance(c[2], dict)
+                  and c[2].get("kind") == "panel"]
+    assert [ (c[4], c[5]) for c in panel_adds ] == [ (False, 0), (True, 1) ]

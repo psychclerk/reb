@@ -279,6 +279,9 @@ class _View:
         self.padding = 5
         self.next_pad = 0
         self.pending_title = None
+        # True while the sizer being filled has an expanding child; a
+        # body-panel only stretches when its own content stretches
+        self.sub_expand = False
 
     # ---------- helpers ----------
 
@@ -322,6 +325,8 @@ class _View:
             proportion = 1 if expand else 0
         padding = self.padding + self.next_pad
         self.next_pad = 0
+        if expand:
+            self.sub_expand = True
         self.gui.layout_add(self.cur, widget, padding=padding, expand=expand,
                             proportion=proportion)
         self._bind(widget)
@@ -460,9 +465,6 @@ class _View:
             pnl = gui.panel(self.parent)
             sizer = gui.layout_vertical(pnl)
             gui.layout_set_top(pnl, sizer)
-            if self.cur is not None:
-                self.gui.layout_add(self.cur, pnl, padding=5, expand=True,
-                                    proportion=1)
             self._bind(pnl)
             self._face(pnl, "panel")
             if in_split_top:
@@ -470,12 +472,23 @@ class _View:
             if isinstance(body, Block):
                 saved = (self.parent, self.cur)
                 mark = len(self.stack)
+                saved_expand = self.sub_expand
+                self.sub_expand = False
                 self.parent = pnl
                 self.cur = sizer
                 self._walk(body)
+                expand = self.sub_expand
+                self.sub_expand = saved_expand or expand
                 self.parent, self.cur = saved
                 del self.stack[mark:]
+                if self.cur is not None:
+                    self.gui.layout_add(self.cur, pnl, padding=5,
+                                        expand=expand,
+                                        proportion=1 if expand else 0)
                 return j
+            if self.cur is not None:
+                self.gui.layout_add(self.cur, pnl, padding=5, expand=True,
+                                    proportion=1)
             self.stack.append((self.parent, self.cur))
             self.parent = pnl
             self.cur = sizer
@@ -485,6 +498,7 @@ class _View:
             self._ensure_window()
             nb = gui.tabs(self._container())
             if self.cur is not None:
+                self.sub_expand = True
                 gui.layout_add(self.cur, nb, padding=0, expand=True,
                                proportion=1)
             self._bind(nb)
@@ -501,6 +515,7 @@ class _View:
                                  "a block containing two panels")
             sp = gui.splitter(self.parent, str(orient))
             if self.cur is not None:
+                self.sub_expand = True
                 gui.layout_add(self.cur, sp, padding=0, expand=True,
                                proportion=1)
             self._bind(sp)
