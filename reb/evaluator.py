@@ -11,6 +11,7 @@ with Rebol call syntax.
 """
 import importlib
 import inspect
+import re
 
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Pair, Paren, Path, RebolError,
@@ -49,6 +50,45 @@ _OPERATORS = {
 }
 
 
+class GuiFamily:
+    """Path-style access to gui helper functions: statusbar/set-text,
+    editor/set-theme, table/rows, layout/vertical ... resolve to
+    statusbar_set_text, editor_set_theme, ... Calling the family word
+    itself invokes the base function when one exists (editor, table,
+    window, ...). Verb segments may be written with hyphens, underscores
+    or run together (set-text, set_text, settext)."""
+    __slots__ = ("gui", "family")
+
+    def __init__(self, gui, family):
+        self.gui = gui
+        self.family = family
+
+    def __call__(self, *args, **kwargs):
+        fn = getattr(self.gui, self.family, None)
+        if not callable(fn):
+            raise RebolError(
+                f"'{self.family}' has no gui function to call; "
+                f"use '{self.family}/<verb>' (e.g. {self.family}/set-text)")
+        return fn(*args, **kwargs)
+
+    def __getattr__(self, name):
+        gui = object.__getattribute__(self, "gui")
+        family = object.__getattribute__(self, "family")
+        prefix = family + "_"
+        want = re.sub(r"[-_]", "", name).lower()
+        for attr in dir(gui):
+            if attr.startswith(prefix):
+                stem = attr[len(prefix):]
+                if stem.replace("_", "").lower() == want \
+                        and callable(getattr(gui, attr, None)):
+                    return getattr(gui, attr)
+        direct = getattr(gui, prefix + name, None)
+        if callable(direct):
+            return direct
+        raise AttributeError(
+            f"gui family '{family}' has no verb '{name}'")
+
+
 class Context:
     __slots__ = ("vars", "parent", "_eval")
 
@@ -78,7 +118,11 @@ class Context:
             gui = ctx.vars.get("gui")
             if gui is not None and not isinstance(gui, Native) and hasattr(gui, name):
                 # word fallback into the bound gui module (pylua_gui), so
-                # entry_get, table_rows, label_text, ... work as plain words
+                # entry_get, table_rows, label_text, ... work as plain words;
+                # family words (statusbar, editor, table, ...) become path
+                # objects: statusbar/set-text, editor/set-theme, table/rows
+                if "_" not in name and callable(getattr(gui, name, None)):
+                    return GuiFamily(gui, name)
                 return getattr(gui, name)
             ctx = ctx.parent
         raise RebolError(f"{name} has no value", line)
@@ -121,6 +165,9 @@ class Native:
 
     def __repr__(self):
         return f"!{self.name}"
+
+    def __call__(self, ctx, args):
+        return self.fn(ctx, args)
 
 
 class Evaluator:
@@ -312,6 +359,12 @@ class Evaluator:
                 except IndexError:
                     raise RebolError(f"path {path}: index out of range", path.line)
         if not hasattr(obj, name):
+            # gui objects expose Python CamelCase methods; allow the
+            # Rebol-style lowercase word (w/destroy -> frame.Destroy)
+            if name and name[0].isalpha() and name.islower():
+                camel = name[0].upper() + name[1:]
+                if hasattr(obj, camel):
+                    return getattr(obj, camel)
             raise RebolError(f"path {path}: '{type(obj).__name__}' has no attribute '{name}'", path.line)
         return getattr(obj, name)
 
@@ -321,8 +374,13 @@ class Evaluator:
         required = 0
         has_var = False
         has_optional = False
+        target = fn
+        if isinstance(fn, GuiFamily):
+            base = getattr(fn.gui, fn.family, None)
+            if callable(base):
+                target = base
         try:
-            sig = inspect.signature(fn)
+            sig = inspect.signature(target)
         except (TypeError, ValueError):
             sig = None
         if sig is None:
@@ -390,6 +448,19 @@ class Evaluator:
                         val, i = self.eval_operand(block, i, ctx)
                         val, i = self.maybe_infix(val, block, i, ctx)
                         args.append(val)
+                    elif t in (Word, GetWord):
+                        # a word that resolves to a plain value binds to the
+                        # next optional parameter; a callable word belongs to
+                        # the following statement
+                        try:
+                            resolved = ctx.get(nxt.name, nxt.line)
+                        except RebolError:
+                            break
+                        if resolved is None or (callable(resolved)
+                                                and not isinstance(resolved, (Block, list))):
+                            break
+                        args.append(resolved)
+                        i += 1
                     else:
                         break
             elif required == 0:

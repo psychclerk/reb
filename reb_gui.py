@@ -3292,10 +3292,19 @@ def _append_row(lv, values):
 
 
 def table_rows(tbl, rows):
-    if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and isinstance(rows, list):
-        tbl.DeleteAllItems()
-        for row in rows:
-            _append_row(tbl, _row_to_list(row))
+    if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and isinstance(rows, (list, tuple)):
+        try:
+            tbl.Freeze()
+            tbl.DeleteAllItems()
+            for row in rows:
+                _append_row(tbl, _row_to_list(row))
+        except RuntimeError:
+            pass
+        finally:
+            try:
+                tbl.Thaw()
+            except RuntimeError:
+                pass
 
 
 def table_add_row(tbl, row):
@@ -3432,6 +3441,10 @@ def table_on_select(tbl, callback):
     if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and callable(callback):
         _safe(tbl.Bind, wx.EVT_LIST_ITEM_SELECTED,
               lambda evt, _lv=tbl, _cb=callback: _safe_callback(_cb, _lv, evt.GetIndex())
+              if _is_alive(_lv) else None)
+        # clear events: report -1 so consumers drop their stale row index
+        _safe(tbl.Bind, wx.EVT_LIST_ITEM_DESELECTED,
+              lambda evt, _lv=tbl, _cb=callback: _safe_callback(_cb, _lv, -1)
               if _is_alive(_lv) else None)
 
 
@@ -5879,6 +5892,55 @@ _PYLUA_BUILTINS = [
 ]
 
 # Built-in functions (uppercase BASIC dialect)
+_REB_HELPER = None
+_REB_HELPER_TRIED = False
+
+
+def _reb_words():
+    """(keywords, builtins) from reb_idehelper, or (None, None)."""
+    global _REB_HELPER, _REB_HELPER_TRIED
+    if not _REB_HELPER_TRIED:
+        _REB_HELPER_TRIED = True
+        try:
+            import reb_idehelper as _helper
+            _REB_HELPER = _helper
+        except Exception:
+            _REB_HELPER = None
+    if _REB_HELPER is None:
+        return None, None
+    return _helper.get_rebol_keywords(), _helper.get_rebol_builtins()
+
+
+def _editor_is_reb(e):
+    return bool(getattr(e, "_sc_reb_mode", False))
+
+
+def _rebuild_keyword_sets(e):
+    """Rebuild Scintilla keyword sets 0 and 1 (optionally + reb words)."""
+    if not _editor_is_alive(e):
+        return
+    reb_kw, reb_bi = (_reb_words() if _editor_is_reb(e) else (None, None))
+    kw0 = (" ".join(_PYLUA_KEYWORDS) + " " + _PYLUA_EXTRA_KEYWORDS
+           + " " + " ".join(_PYLUA_BASIC_KEYWORDS)).strip()
+    if reb_kw:
+        kw0 = (kw0 + " " + reb_kw).strip()
+    base = (" ".join(_PYLUA_CONSTANTS) + " "
+            + " ".join(_PYLUA_BASIC_CONSTANTS) + " "
+            + " ".join(_PYLUA_BUILTINS) + " "
+            + " ".join(_PYLUA_BASIC_BUILTINS))
+    if reb_bi:
+        base = (base + " " + reb_bi).strip()
+    extra = getattr(e, "_sc_extra_words", None)
+    if extra:
+        base = (base + " " + " ".join(sorted(extra))).strip()
+    try:
+        e.SetKeyWords(0, kw0)
+        e.SetKeyWords(1, base)
+        e.Colourise(0, -1)
+    except RuntimeError:
+        pass
+
+
 _PYLUA_BASIC_BUILTINS = [
     "PRINT", "INPUT", "LEN", "TYPE", "ISINSTANCE",
     "INT", "FLOAT", "STRING", "BOOL", "LIST", "DICT",
@@ -6078,6 +6140,13 @@ def editor(parent, text="", theme="dark", language="pylua",
            + " ".join(_PYLUA_BUILTINS) + " "
            + " ".join(_PYLUA_BASIC_BUILTINS)).strip()
     try:
+        if str(language).lower() in ("reb", "rebol", "red"):
+            e._sc_reb_mode = True
+            reb_kw, reb_bi = _reb_words()
+            if reb_kw:
+                kw0 = (kw0 + " " + reb_kw).strip()
+            if reb_bi:
+                kw1 = (kw1 + " " + reb_bi).strip()
         e.SetKeyWords(0, kw0)
         e.SetKeyWords(1, kw1)
     except Exception:
@@ -6503,6 +6572,10 @@ def _rebuild_keyword_set(e):
             + " ".join(_PYLUA_BASIC_CONSTANTS) + " "
             + " ".join(_PYLUA_BUILTINS) + " "
             + " ".join(_PYLUA_BASIC_BUILTINS))
+    if _editor_is_reb(e):
+        reb_kw, reb_bi = _reb_words()
+        if reb_bi:
+            base = (base + " " + reb_bi).strip()
     if extra:
         base = (base + " " + " ".join(sorted(extra))).strip()
     try:
@@ -6800,8 +6873,11 @@ def editor_on_cursor(e, callback):
 
 
 def editor_set_language(e, lang):
-    """No-op — the built-in Python lexer covers our syntax needs."""
-    pass
+    """Switch editor keyword sets; 'reb'/'rebol' adds the reb vocabulary."""
+    if not _editor_is_alive(e):
+        return
+    e._sc_reb_mode = str(lang).lower() in ("reb", "rebol", "red")
+    _rebuild_keyword_sets(e)
 
 
 # ------------------------------------------------------------------

@@ -2,7 +2,9 @@
 import importlib
 import os
 
-from .evaluator import Context, Evaluator, Native, make_function
+from .evaluator import (
+    Context, Evaluator, GuiFamily, Native, make_function,
+)
 from .lexer import lex
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Paren, Path, RebolError,
@@ -129,7 +131,10 @@ def _foreach(ctx, args):
     for item in items:
         ctx.set(name, item)
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -141,7 +146,10 @@ def _repeat(ctx, args):
     for i in range(1, int(count) + 1):
         ctx.set(name, i)
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -151,7 +159,10 @@ def _loop(ctx, args):
     last = NONE
     for _ in range(int(count)):
         if isinstance(body, Block):
-            last = ctx.eval_ref.do_block(body, ctx)
+            try:
+                last = ctx.eval_ref.do_block(body, ctx)
+            except BreakSignal:
+                break
     return last
 
 
@@ -160,7 +171,10 @@ def _while(ctx, args):
     cond_block, body = args
     ev = ctx.eval_ref
     while truthy(ev.do_block(cond_block, ctx)):
-        ev.do_block(body, ctx)
+        try:
+            ev.do_block(body, ctx)
+        except BreakSignal:
+            break
     return NONE
 
 
@@ -169,7 +183,10 @@ def _until(ctx, args):
     body = args[0]
     ev = ctx.eval_ref
     while True:
-        if truthy(ev.do_block(body, ctx)):
+        try:
+            if truthy(ev.do_block(body, ctx)):
+                return NONE
+        except BreakSignal:
             return NONE
 
 
@@ -177,7 +194,10 @@ def _until(ctx, args):
 def _forever(ctx, args):
     ev = ctx.eval_ref
     while True:
-        ev.do_block(args[0], ctx)
+        try:
+            ev.do_block(args[0], ctx)
+        except BreakSignal:
+            break
     return NONE
 
 
@@ -380,7 +400,7 @@ def _copy(ctx, args):
 
 @_native("none?", 1)
 def _none_q(ctx, args):
-    return args[0] is NONE
+    return args[0] is NONE or args[0] is None
 
 
 @_native("not", 1)
@@ -827,8 +847,19 @@ def _deep_copy(v):
     return v
 
 
+def _append_only(series, value):
+    """append/only: add the value as a single element, never splice blocks."""
+    if isinstance(series, (Block, list)):
+        series.append(value)
+        return series
+    if isinstance(series, str):
+        return series + form_value(value)
+    raise RebolError("append expects a series")
+
+
 _REFINEMENTS = {
     ("copy", ("deep",)): _deep_copy,
+    ("append", ("only",)): _append_only,
 }
 
 
@@ -925,14 +956,30 @@ def _try_bind_gui(ctx):
     ctx.define("gui", gui)
     # expose every public gui function as a word (entry_get, table_rows,
     # label_text, ...); natives and user bindings keep precedence
+    bound_raw = {}
+    families = set()
     for name in dir(gui):
         if name.startswith("_"):
             continue
-        if ctx.has(name):
+        obj = getattr(gui, name, None)
+        if not callable(obj):
             continue
-        obj = getattr(gui, name)
-        if callable(obj):
+        if "_" in name:
+            families.add(name.split("_", 1)[0])
+        elif not ctx.has(name):
             ctx.define(name, obj)
+            bound_raw[name] = obj
+    # expose every family as a path object: statusbar/set-text,
+    # editor/set-theme, tabs/select ... (family_verb -> family/verb).
+    # Wrap every bound base word too: a family's verbs may live behind a
+    # dynamic __getattr__ that dir() cannot see (label_text next to a
+    # bound label method), and GuiFamily.__call__ still forwards bare
+    # calls to the base function.
+    for name in bound_raw:
+        ctx.vars[name] = GuiFamily(gui, name)
+    for fam in sorted(families):
+        if not ctx.has(fam):
+            ctx.define(fam, GuiFamily(gui, fam))
     # optional gui extension modules (richtext editor, spreadsheet grid,
     # IDE completion helper); each binds independently when importable
     for logical in ("richtext", "sheets", "idehelper"):
