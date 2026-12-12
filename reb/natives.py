@@ -1,7 +1,6 @@
 """Global context: native words for the reb dialect."""
 import importlib
 import os
-import re
 
 from .evaluator import (
     Context, Evaluator, GuiFamily, Native, make_function,
@@ -971,11 +970,15 @@ def _try_bind_gui(ctx):
             ctx.define(name, obj)
             bound_raw[name] = obj
     # expose every family as a path object: statusbar/set-text,
-    # editor/set-theme, tabs/select ... (family_verb -> family/verb)
+    # editor/set-theme, tabs/select ... (family_verb -> family/verb).
+    # Wrap every bound base word too: a family's verbs may live behind a
+    # dynamic __getattr__ that dir() cannot see (label_text next to a
+    # bound label method), and GuiFamily.__call__ still forwards bare
+    # calls to the base function.
+    for name in bound_raw:
+        ctx.vars[name] = GuiFamily(gui, name)
     for fam in sorted(families):
-        if fam in bound_raw:
-            ctx.vars[fam] = GuiFamily(gui, fam)
-        elif not ctx.has(fam):
+        if not ctx.has(fam):
             ctx.define(fam, GuiFamily(gui, fam))
     # optional gui extension modules (richtext editor, spreadsheet grid,
     # IDE completion helper); each binds independently when importable

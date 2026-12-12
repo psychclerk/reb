@@ -79,7 +79,7 @@ write-text: func [path text] [
 
 set-status: func [msg] [
     if not none? sbar [
-        statusbar_set_text sbar msg 0
+        statusbar/set-text sbar msg 0
     ]
 ]
 
@@ -163,18 +163,18 @@ make-recent-cb: func [p] [
 
 rebuild-recent-menu: func [] [
     if none? recent-menu [return none]
-    menu_clear recent-menu
+    menu/clear recent-menu
     either (length? recent-files) = 0 [
-        menu_add recent-menu "(no recent files)" none
+        menu/add recent-menu "(no recent files)" none
     ] [
         i: 0
         foreach p recent-files [
             lbl: rejoin [(to-string (i + 1)) ".  " (os/path/basename p)]
-            menu_add recent-menu lbl (make-recent-cb p)
+            menu/add recent-menu lbl (make-recent-cb p)
             i: i + 1
         ]
-        menu_add_separator recent-menu
-        menu_add recent-menu "Clear recent files" (:clear-recent)
+        menu/add-separator recent-menu
+        menu/add recent-menu "Clear recent files" (:clear-recent)
     ]
 ]
 
@@ -226,14 +226,14 @@ new-tab: func [path text] [
             lang: "text"
         ]
     ]
-    page: tabs_add notebook name
-    psizer: layout_vertical page
-    layout_set_top page psizer
+    page: tabs/add notebook name
+    psizer: layout/vertical page
+    layout/set-top page psizer
     ed: editor page text "qbasic" lang "Consolas" 12
-    editor_set_theme ed "qbasic"
-    layout_add psizer ed 4 (true) 1
-    editor_on_change ed (func [w val] [mark-modified w val])
-    editor_on_cursor ed (func [w line col] [update-caret line col])
+    editor/set-theme ed "qbasic"
+    layout/add psizer ed 4 (true) 1
+    editor/on-change ed (func [w val] [mark-modified w val])
+    editor/on-cursor ed (func [w line col] [update-caret line col])
 
     t: dict []
     t/path: path
@@ -244,10 +244,10 @@ new-tab: func [path text] [
     append open-tabs t
 
     active-index: (length? open-tabs) - 1
-    ; set the title before tabs_select: the page-changed event fires
+    ; set the title before tabs/select: the page-changed event fires
     ; synchronously and refresh-navigator clobbers the global 'name'
-    tabs_set_title notebook active-index name
-    tabs_select notebook active-index
+    tabs/set-title notebook active-index name
+    tabs/select notebook active-index
     update-status
     refresh-navigator
     return t
@@ -263,7 +263,7 @@ close-tab: func [t] [
         i: i + 1
     ]
     if idx >= 0 [
-        tabs_remove notebook idx
+        tabs/remove notebook idx
         open-tabs/pop (idx)
         if active-index >= (length? open-tabs) [
             active-index: (length? open-tabs) - 1
@@ -281,7 +281,7 @@ update-tab-title: func [t modified] [
             if modified [
                 lbl: rejoin ["* " lbl]
             ]
-            tabs_set_title notebook i lbl
+            tabs/set-title notebook i lbl
         ]
         i: i + 1
     ]
@@ -295,7 +295,7 @@ open-path: func [path] [
         i: 0
         foreach t open-tabs [
             if t = existing [
-                tabs_select notebook i
+                tabs/select notebook i
                 active-index: i
             ]
             i: i + 1
@@ -328,14 +328,14 @@ on-save: func [] [
         on-save-as
         return none
     ]
-    text: editor_get_text t/editor
+    text: editor/get-text t/editor
     res: write-text t/path text
     if not first res [
         error "Save failed" (second res)
         return none
     ]
     t/modified: false
-    editor_set_modified t/editor (false)
+    editor/set-modified t/editor (false)
     update-tab-title t false
     update-status
     add-recent t/path
@@ -356,7 +356,7 @@ on-close-tab: func [] [
     t: active-tab
     if none? t [return none]
     if t/modified [
-        ans: ask_yesno "Unsaved changes" (rejoin ["Save " t/name " before closing?"])
+        ans: ask/yesno "Unsaved changes" (rejoin ["Save " t/name " before closing?"])
         if ans = "cancel" [return none]
         if ans = "yes" [
             on-save
@@ -391,7 +391,7 @@ on-close-main: func [w] [
                 break
             ]
         ]
-        ans: ask_yesno "Unsaved changes"
+        ans: ask/yesno "Unsaved changes"
             (rejoin ["These files have unsaved changes:^/^/" names "^/^/Save them before closing?"])
         if ans = "cancel" [return none]
         if ans = "yes" [
@@ -399,7 +399,7 @@ on-close-main: func [w] [
                 i: 0
                 foreach x open-tabs [
                     if x = t [
-                        tabs_select notebook i
+                        tabs/select notebook i
                         active-index: i
                     ]
                     i: i + 1
@@ -416,7 +416,7 @@ build-run-info: func [] [
     t: active-tab
     if none? t [return none]
     if none? t/path [return none]
-    text: editor_get_text t/editor
+    text: editor/get-text t/editor
     res: write-text t/path text
     if not first res [
         error "Run" (rejoin ["Could not save: " second res])
@@ -444,13 +444,13 @@ run-capture: func [cmd-str] [
 ]
 
 add-output-tab: func [title out] [
-    page: tabs_add notebook title
-    psizer: layout_vertical page
-    layout_set_top page psizer
+    page: tabs/add notebook title
+    psizer: layout/vertical page
+    layout/set-top page psizer
     ed: editor page out "qbasic" "text" "Consolas" 12
-    editor_set_theme ed "qbasic"
-    editor_set_readonly ed (true)
-    layout_add psizer ed 4 (true) 1
+    editor/set-theme ed "qbasic"
+    editor/set-readonly ed (true)
+    layout/add psizer ed 4 (true) 1
 
     t: dict []
     t/path: none
@@ -461,7 +461,7 @@ add-output-tab: func [title out] [
     append open-tabs t
 
     active-index: (length? open-tabs) - 1
-    tabs_select notebook active-index
+    tabs/select notebook active-index
 ]
 
 on-run: func [] [
@@ -573,112 +573,112 @@ on-run-jit: func [] [
 ; ---------- find / replace dialog (dynamic popup, built imperatively) ----------
 ensure-find-dialog: func [] [
     if not none? find-dlg [
-        if window_is_open find-dlg [return none]
+        if window/is-open find-dlg [return none]
     ]
     find-dlg: window "Find / Replace" 440 240
-    root: layout_vertical find-dlg
-    layout_set_top find-dlg root
+    root: layout/vertical find-dlg
+    layout/set-top find-dlg root
 
-    row1: layout_horizontal
-    layout_add row1 (label find-dlg "Find:") 4 (false) 0
+    row1: layout/horizontal
+    layout/add row1 (label find-dlg "Find:") 4 (false) 0
     find-needle: entry find-dlg "" (last-needle)
-    layout_add row1 find-needle 4 (true) 1
-    layout_add root row1 4 (true) 0
+    layout/add row1 find-needle 4 (true) 1
+    layout/add root row1 4 (true) 0
 
-    row2: layout_horizontal
-    layout_add row2 (label find-dlg "Replace:") 4 (false) 0
+    row2: layout/horizontal
+    layout/add row2 (label find-dlg "Replace:") 4 (false) 0
     find-repl: entry find-dlg "" ""
-    layout_add row2 find-repl 4 (true) 1
-    layout_add root row2 4 (true) 0
+    layout/add row2 find-repl 4 (true) 1
+    layout/add root row2 4 (true) 0
 
-    btn-row: layout_horizontal
-    layout_add btn-row (button find-dlg "Find Next" (func [b] [do-find-next b])) 4 (false) 0
-    layout_add btn-row (button find-dlg "Replace" (func [b] [do-replace b])) 4 (false) 0
-    layout_add btn-row (button find-dlg "Replace All" (func [b] [do-replace-all b])) 4 (false) 0
-    layout_add btn-row (button find-dlg "Close" (func [b] [do-close-find b])) 4 (false) 0
-    layout_add root btn-row 4 (false) 0
+    btn-row: layout/horizontal
+    layout/add btn-row (button find-dlg "Find Next" (func [b] [do-find-next b])) 4 (false) 0
+    layout/add btn-row (button find-dlg "Replace" (func [b] [do-replace b])) 4 (false) 0
+    layout/add btn-row (button find-dlg "Replace All" (func [b] [do-replace-all b])) 4 (false) 0
+    layout/add btn-row (button find-dlg "Close" (func [b] [do-close-find b])) 4 (false) 0
+    layout/add root btn-row 4 (false) 0
 
     find-status: label find-dlg " "
-    layout_add root find-status 4 (false) 0
-    window_show find-dlg
+    layout/add root find-status 4 (false) 0
+    window/show find-dlg
 ]
 
 do-find-next: func [btn] [
     t: active-tab
     if none? t [return none]
-    needle: entry_get find-needle
+    needle: entry/get find-needle
     if needle = "" [
-        label_text find-status "Enter a search string."
+        label/text find-status "Enter a search string."
         return none
     ]
     last-needle: needle
-    text: editor_get_text t/editor
+    text: editor/get-text t/editor
     idx: text/find needle (last-find-pos)
     if idx < 0 [
         idx: text/find needle 0
     ]
     if idx < 0 [
-        label_text find-status (rejoin ["Not found: " needle])
+        label/text find-status (rejoin ["Not found: " needle])
         return none
     ]
     line: (text/count "^/" 0 (idx)) + 1
     last-find-pos: idx + (length? needle)
-    editor_find t/editor needle
-    editor_goto_line t/editor line
-    label_text find-status (rejoin ["Found at line " (to-string line)])
+    editor/find t/editor needle
+    editor/goto-line t/editor line
+    label/text find-status (rejoin ["Found at line " (to-string line)])
     set-status (rejoin ["Found " needle " at line " (to-string line)])
 ]
 
 do-replace: func [btn] [
     t: active-tab
     if none? t [return none]
-    needle: entry_get find-needle
-    repl: entry_get find-repl
+    needle: entry/get find-needle
+    repl: entry/get find-repl
     if needle = "" [
-        label_text find-status "Enter a search string."
+        label/text find-status "Enter a search string."
         return none
     ]
     last-needle: needle
-    text: editor_get_text t/editor
+    text: editor/get-text t/editor
     new-text: replace text needle repl
     if new-text = text [
-        label_text find-status (rejoin ["Not found: " needle])
+        label/text find-status (rejoin ["Not found: " needle])
         return none
     ]
-    editor_set_text t/editor new-text
+    editor/set-text t/editor new-text
     idx: new-text/find needle (last-find-pos)
     if idx < 0 [
         idx: 0
     ]
     line: (new-text/count "^/" 0 (idx)) + 1
     last-find-pos: idx + (length? repl)
-    editor_goto_line t/editor line
-    label_text find-status (rejoin ["Replaced at line " (to-string line)])
+    editor/goto-line t/editor line
+    label/text find-status (rejoin ["Replaced at line " (to-string line)])
 ]
 
 do-replace-all: func [btn] [
     t: active-tab
     if none? t [return none]
-    needle: entry_get find-needle
-    repl: entry_get find-repl
+    needle: entry/get find-needle
+    repl: entry/get find-repl
     if needle = "" [
-        label_text find-status "Enter a search string."
+        label/text find-status "Enter a search string."
         return none
     ]
     last-needle: needle
-    n: editor_replace_all t/editor needle repl
+    n: editor/replace-all t/editor needle repl
     either n = 0 [
-        label_text find-status (rejoin ["Not found: " needle])
+        label/text find-status (rejoin ["Not found: " needle])
     ] [
-        label_text find-status (rejoin [(to-string n) " replacements."])
+        label/text find-status (rejoin [(to-string n) " replacements."])
         set-status (rejoin [(to-string n) " replacements made"])
     ]
 ]
 
 do-close-find: func [btn] [
     if not none? find-dlg [
-        if window_is_open find-dlg [
-            window_close find-dlg
+        if window/is-open find-dlg [
+            window/close find-dlg
         ]
     ]
     find-dlg: none
@@ -687,11 +687,11 @@ do-close-find: func [btn] [
 show-find-dialog: func [] [
     ensure-find-dialog
     if not none? find-needle [
-        entry_set find-needle last-needle
+        entry/set find-needle last-needle
     ]
     if not none? find-dlg [
-        if window_is_open find-dlg [
-            window_show find-dlg
+        if window/is-open find-dlg [
+            window/show find-dlg
         ]
     ]
 ]
@@ -740,8 +740,8 @@ do-refresh: func [path] [
             append/only rows reduce [name type-str sz]
         ]
     ]
-    table_rows file-table rows
-    label_text path-label (to-string current-dir)
+    table/rows file-table rows
+    label/text path-label (to-string current-dir)
 ]
 
 navigate-to: func [path] [
@@ -770,7 +770,7 @@ on-file-double-click: func [tbl idx] [
 on-file-select: func [tbl idx] [
     if idx >= 0 [
         if idx < (length? explorer-paths) [
-            statusbar_set_text sbar (pick explorer-paths (idx + 1)) 0
+            statusbar/set-text sbar (pick explorer-paths (idx + 1)) 0
         ]
     ]
 ]
@@ -814,18 +814,18 @@ on-refresh-editor: func [] [
         set-status "No active tab to refresh"
     ] [
         ed: t/editor
-        text: editor_get_text ed
-        cursor-str: editor_get_cursor ed
+        text: editor/get-text ed
+        cursor-str: editor/get-cursor ed
         was-modified: t/modified
-        editor_set_text ed text
+        editor/set-text ed text
         if not was-modified [
-            editor_set_modified ed (false)
+            editor/set-modified ed (false)
             t/modified: false
             update-tab-title t false
         ]
         parts: cursor-str/split ":"
         if (length? parts) = 2 [
-            editor_goto_line ed (to-integer (first parts))
+            editor/goto-line ed (to-integer (first parts))
         ]
         refresh-navigator
         set-status "Editor highlighting and navigator refreshed"
@@ -836,15 +836,15 @@ on-refresh-editor: func [] [
 NAV-RE: re/compile "(?i)^\s*([A-Za-z_][\w-]*)\s*:\s*(func\b|function\b|does\b|has\b|\[|\{)"
 
 refresh-navigator: func [] [
-    table_clear nav-table
+    table/clear nav-table
     nav-syms: copy []
     nav-visible: copy []
     t: active-tab
     if none? t [
-        table_rows nav-table []
+        table/rows nav-table []
         return none
     ]
-    text: editor_get_text t/editor
+    text: editor/get-text t/editor
     lines: text/split "^/"
     line-no: 0
     foreach line lines [
@@ -868,7 +868,7 @@ refresh-navigator: func [] [
             ]
         ]
     ]
-    flt: entry_get nav-filter
+    flt: entry/get nav-filter
     flt: flt/lower
     rows-nav: copy []
     foreach s nav-syms [
@@ -886,7 +886,7 @@ refresh-navigator: func [] [
             append/only rows-nav reduce [s/name s/kind (to-string s/line)]
         ]
     ]
-    table_rows nav-table rows-nav
+    table/rows nav-table rows-nav
 ]
 
 on-nav-activate: func [tbl idx] [
@@ -895,7 +895,7 @@ on-nav-activate: func [tbl idx] [
     item: pick nav-visible (idx + 1)
     t: active-tab
     if none? t [return none]
-    editor_goto_line t/editor item/line
+    editor/goto-line t/editor item/line
     set-status (rejoin ["Jumped to " item/name " at line " (to-string item/line)])
 ]
 
@@ -903,9 +903,9 @@ on-nav-activate: func [tbl idx] [
 update-status: func [] [
     t: active-tab
     if none? t [
-        statusbar_set_text sbar "No file" 0
-        statusbar_set_text sbar "Ln 1, Col 1" 1
-        statusbar_set_text sbar "" 2
+        statusbar/set-text sbar "No file" 0
+        statusbar/set-text sbar "Ln 1, Col 1" 1
+        statusbar/set-text sbar "" 2
         return none
     ]
     name: t/name
@@ -916,17 +916,17 @@ update-status: func [] [
     if t/modified [
         mark: " *"
     ]
-    statusbar_set_text sbar (rejoin [name mark]) 0
+    statusbar/set-text sbar (rejoin [name mark]) 0
     flag: "Saved"
     if t/modified [
         flag: "Modified"
     ]
-    statusbar_set_text sbar flag 2
+    statusbar/set-text sbar flag 2
 ]
 
 update-caret: func [line col] [
     if not none? sbar [
-        statusbar_set_text sbar
+        statusbar/set-text sbar
             (rejoin ["Ln " (to-string line) ", Col " (to-string col)]) 1
     ]
 ]
@@ -937,7 +937,7 @@ on-notebook-change: func [nb index] [
     refresh-navigator
     t: active-tab
     if not none? t [
-        cur: editor_get_cursor t/editor
+        cur: editor/get-cursor t/editor
         parts: cur/split ":"
         if (length? parts) = 2 [
             update-caret (to-integer (first parts)) (to-integer (second parts))
@@ -947,24 +947,24 @@ on-notebook-change: func [nb index] [
 
 ; ---------- menu actions (VID menus call zero-arg functions) ----------
 menu-view-light: func [] [
-    foreach t open-tabs [editor_set_theme t/editor "light"]
+    foreach t open-tabs [editor/set-theme t/editor "light"]
 ]
 menu-view-dark: func [] [
-    foreach t open-tabs [editor_set_theme t/editor "dark"]
+    foreach t open-tabs [editor/set-theme t/editor "dark"]
 ]
 menu-view-monokai: func [] [
-    foreach t open-tabs [editor_set_theme t/editor "monokai"]
+    foreach t open-tabs [editor/set-theme t/editor "monokai"]
 ]
 menu-view-qbasic: func [] [
-    foreach t open-tabs [editor_set_theme t/editor "qbasic"]
+    foreach t open-tabs [editor/set-theme t/editor "qbasic"]
 ]
 menu-view-fold-all: func [] [
     t: active-tab
-    if not none? t [editor_fold_all t/editor]
+    if not none? t [editor/fold-all t/editor]
 ]
 menu-view-unfold-all: func [] [
     t: active-tab
-    if not none? t [editor_unfold_all t/editor]
+    if not none? t [editor/unfold-all t/editor]
 ]
 
 menu-about: func [] [
@@ -978,22 +978,22 @@ menu-about: func [] [
 ; VID event blocks run with no arguments; these adapters pull the
 ; current state (selected tab / row) from the faces themselves.
 on-tab-change: func [] [
-    idx: tabs_selected notebook
+    idx: tabs/selected notebook
     on-notebook-change notebook idx
 ]
 
 on-file-select-ev: func [] [
-    idx: table_selected file-table
+    idx: table/selected file-table
     on-file-select file-table idx
 ]
 
 on-file-dclick-ev: func [] [
-    idx: table_selected file-table
+    idx: table/selected file-table
     on-file-double-click file-table idx
 ]
 
 on-nav-activate-ev: func [] [
-    idx: table_selected nav-table
+    idx: table/selected nav-table
     on-nav-activate nav-table idx
 ]
 
@@ -1032,7 +1032,7 @@ view [
         separator
         item "&Close Tab^tCtrl+W" [on-close-tab]
         separator
-        item "E&xit" [window_close win]
+        item "E&xit" [window/close win]
     ]
     menu "&Edit" [
         item "&Find / Replace...^tCtrl+F" [show-find-dialog]
@@ -1105,14 +1105,14 @@ view [
     sbar: statusbar 3
 
     do [
-        splitter_min_size main-split 160
-        splitter_min_size inner-split 160
-        table_column_width file-table 0 200
-        table_column_width file-table 1 100
-        table_column_width file-table 2 80
-        statusbar_set_text sbar "No file" 0
-        statusbar_set_text sbar "Ln 1, Col 1" 1
-        statusbar_set_text sbar "" 2
+        splitter/min-size main-split 160
+        splitter/min-size inner-split 160
+        table/column-width file-table 0 200
+        table/column-width file-table 1 100
+        table/column-width file-table 2 80
+        statusbar/set-text sbar "No file" 0
+        statusbar/set-text sbar "Ln 1, Col 1" 1
+        statusbar/set-text sbar "" 2
 
         bind win "KEY_SHORTCUT" "Ctrl+N" (func [e] [on-new])
         bind win "KEY_SHORTCUT" "Ctrl+O" (func [e] [on-open])
@@ -1126,7 +1126,7 @@ view [
         bind win "KEY_SHORTCUT" "Ctrl+F8" (func [e] [on-run-silent])
         bind win "KEY_SHORTCUT" "Ctrl+F9" (func [e] [on-run-jit])
 
-        window_on_close win (func [w] [on-close-main w])
+        window/on-close win (func [w] [on-close-main w])
 
         load-recent
         rebuild-recent-menu
