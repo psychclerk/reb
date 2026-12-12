@@ -250,6 +250,15 @@ class FakeGui:
     def button_size(self, btn, w, h):
         self.calls.append(("button_size", btn, w, h))
 
+    def image(self, parent, filepath=""):
+        return self._rec("image", parent, filepath)
+
+    def image_load(self, img, filepath):
+        self.calls.append(("image_load", img, filepath))
+
+    def image_size(self, img, w, h):
+        self.calls.append(("image_size", img, w, h))
+
     def table_on_double_click(self, tbl, callback):
         self.calls.append(("table_on_double_click", tbl))
         if callback is not None:
