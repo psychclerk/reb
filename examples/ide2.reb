@@ -232,8 +232,8 @@ new-tab: func [path text] [
     page: tabs/add notebook name
     psizer: layout/vertical page
     layout/set-top page psizer
-    ed: editor page text "qbasic" lang "Consolas" 12
-    editor/set-theme ed "qbasic"
+    ed: editor page text "light" lang "Courier New" 12
+    editor/set-theme ed "light"
     layout/add psizer ed 4 (true) 1
     editor/on-change ed (func [w val] [mark-modified w val])
     editor/on-cursor ed (func [w line col] [update-caret line col])
@@ -453,8 +453,8 @@ add-output-tab: func [title out] [
     page: tabs/add notebook title
     psizer: layout/vertical page
     layout/set-top page psizer
-    ed: editor page out "qbasic" "text" "Consolas" 12
-    editor/set-theme ed "qbasic"
+    ed: editor page out "light" "text" "Courier New" 12
+    editor/set-theme ed "light"
     editor/set-readonly ed (true)
     layout/add psizer ed 4 (true) 1
 
@@ -606,6 +606,9 @@ ensure-find-dialog: func [] [
 
     find-status: label find-dlg " "
     layout/add root find-status 4 (false) 0
+    ; size the dialog to its content so the last button is fully
+    ; visible at any DPI scale (a fixed size clipped it to a slit)
+    window/fit find-dlg
     window/show find-dlg
 ]
 

@@ -115,6 +115,31 @@ def test_ide2_explorer_select_leaves_statusbar_file_alone(ide2_ctx, fake_gui):
     assert not any(c[0] == "statusbar_set_text" for c in fake_gui.calls)
 
 
+def test_ide2_editors_light_theme_courier(ide2_ctx, fake_gui):
+    # default code-editor look: light theme, Courier New 12pt
+    from reb.natives import run_source
+    run_source('Rebol []\nopen-path "hello.reb"\n', ctx=ide2_ctx)
+    eds = [w for w in fake_gui.widgets if w["kind"] == "editor"]
+    assert eds
+    # widget args: (text, theme, language, face, size)
+    for w in eds:
+        assert w["args"][1] == "light", w["args"]
+        assert w["args"][3] == "Courier New", w["args"]
+        assert w["args"][4] == 12, w["args"]
+
+
+def test_ide2_find_dialog_autofits(ide2_ctx, fake_gui):
+    # the fixed-size find/replace dialog clipped its last button; the
+    # dialog must fit its content before being shown
+    from reb.natives import run_source
+    fake_gui.calls.clear()
+    run_source('Rebol []\nensure-find-dialog\n', ctx=ide2_ctx)
+    assert any(c[0] == "window_fit" for c in fake_gui.calls)
+    # fit must come before the show call
+    kinds = [c[0] for c in fake_gui.calls]
+    assert kinds.index("window_fit") < kinds.index("window_show")
+
+
 def test_ide2_menu_labels_carets_parsed(fake_gui, ide2_ctx):
     tabs = [c[2] for c in fake_gui.calls if c[0] == "menu_add"]
     assert any("\t" in t for t in tabs)

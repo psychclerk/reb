@@ -5908,7 +5908,11 @@ def _reb_words():
             _REB_HELPER = None
     if _REB_HELPER is None:
         return None, None
-    return _helper.get_rebol_keywords(), _helper.get_rebol_builtins()
+    # read through the module-level ref: the local '_helper' only
+    # exists on the first call, so editors created later lost all
+    # keyword highlighting (NameError swallowed by editor's
+    # except-pass and SetKeyWords never ran)
+    return _REB_HELPER.get_rebol_keywords(), _REB_HELPER.get_rebol_builtins()
 
 
 def _editor_is_reb(e):
@@ -6124,8 +6128,8 @@ def _editor_apply_font_inline(e, face, size):
         _log.exception("editor font apply failed")
 
 
-def editor(parent, text="", theme="dark", language="pylua",
-           face="Consolas", size=12):
+def editor(parent, text="", theme="light", language="pylua",
+           face="Courier New", size=12):
     if stc is None:
         return textarea(parent, "editor", text)
 

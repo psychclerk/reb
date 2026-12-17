@@ -418,6 +418,18 @@ class Evaluator:
                     t = type(nxt)
                     if t in (SetWord, SetPath, Block):
                         break
+                    if t is Path:
+                        # a get-path headed by a callable word starts the
+                        # next statement's call, not an argument here
+                        # (window/fit w window/show w must not evaluate
+                        # window/show as window_fit's second argument)
+                        try:
+                            head_val = ctx.get(nxt.segments[0].name, nxt.line)
+                        except RebolError:
+                            head_val = None
+                        if head_val is not None and callable(head_val) \
+                                and not isinstance(head_val, (Block, list)):
+                            break
                     if t in (Word, GetWord):
                         try:
                             resolved = ctx.get(nxt.name, nxt.line)
