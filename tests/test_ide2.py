@@ -27,9 +27,15 @@ def test_ide2_runs_headless(ide2_ctx, fake_gui):
     # starter tab got the demo text
     ed = next(w for w in fake_gui.widgets if w["kind"] == "editor")
     assert "demo" in fake_gui.editor_values[id(ed)]
-    # explorer populated with 3-column rows
-    rows = [c for c in fake_gui.calls if c[0] == "table_rows"]
-    assert rows and all(len(r) == 3 for r in rows[-1][2])
+    # explorer shows only file names now; navigator keeps 3 columns
+    tables = [w for w in fake_gui.widgets if w["kind"] == "table"]
+    file_tbl, nav_tbl = tables[0], tables[1]
+    frows = [c[2] for c in fake_gui.calls
+             if c[0] == "table_rows" and c[1] is file_tbl]
+    assert frows and all(len(r) == 1 for r in frows[-1])
+    nrows = [c[2] for c in fake_gui.calls
+             if c[0] == "table_rows" and c[1] is nav_tbl]
+    assert nrows and all(len(r) == 3 for r in nrows[-1])
 
 
 def test_ide2_uses_vid_faces_not_imperative_layout(ide2_ctx, fake_gui):
@@ -126,6 +132,15 @@ def test_ide2_editors_light_theme_courier(ide2_ctx, fake_gui):
         assert w["args"][1] == "light", w["args"]
         assert w["args"][3] == "Courier New", w["args"]
         assert w["args"][4] == 12, w["args"]
+
+
+def test_ide2_function_nav_pane_is_quarter_width(ide2_ctx, fake_gui):
+    # window is 1280 wide, the file nav takes 240, so the function
+    # nav sash must sit at 1280 - 240 - 1280/4 = 720
+    inner = [w for w in fake_gui.widgets if w["kind"] == "splitter"][1]
+    pos = [c for c in fake_gui.calls
+           if c[0] == "splitter_position" and c[1] is inner]
+    assert pos and pos[-1][2] == 720, pos
 
 
 def test_ide2_find_dialog_autofits(ide2_ctx, fake_gui):

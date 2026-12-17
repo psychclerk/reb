@@ -712,7 +712,7 @@ do-refresh: func [path] [
     explorer-paths: copy []
     entries: attempt [os/listdir path]
     either none? entries [
-        append/only rows reduce ["Error reading directory" "Error" ""]
+        append/only rows reduce ["Error reading directory"]
     ] [
         dirs: copy []
         files: copy []
@@ -739,17 +739,11 @@ do-refresh: func [path] [
         sort files
         foreach nm dirs [
             append explorer-paths (os/path/join path nm)
-            append/only rows reduce [nm "File Folder" ""]
+            append/only rows reduce [nm]
         ]
         foreach nm files [
-            full: os/path/join path nm
-            sz: attempt [os/path/getsize full]
-            sz: either none? sz ["?"] [to-string sz]
-            parts: os/path/splitext nm
-            ext: pick parts 2
-            type-str: either ext = "" ["File"] [rejoin [ext " File"]]
-            append explorer-paths full
-            append/only rows reduce [nm type-str sz]
+            append explorer-paths (os/path/join path nm)
+            append/only rows reduce [nm]
         ]
     ]
     table/rows file-table rows
@@ -1092,7 +1086,7 @@ view [
             button "Refresh" [on-refresh-explorer] 70x26
             below 4
             path-label: text here bold
-            file-table: table ["Name" "Type" "Size"]
+            file-table: table ["Name"]
                 on-select [on-file-select-ev]
                 on-double-click [on-file-dclick-ev]
         ]
@@ -1117,9 +1111,13 @@ view [
     do [
         splitter/min-size main-split 160
         splitter/min-size inner-split 160
-        table/column-width file-table 0 200
-        table/column-width file-table 1 100
-        table/column-width file-table 2 80
+        table/column-width file-table 0 220
+        ; fix the function nav pane at a quarter of the window width
+        ; (the sash counts from the left of the editor pane, which is
+        ; window width minus the 240px file nav)
+        win-w: pick window/get-size win 1
+        nav-w: to-integer (win-w / 4)
+        splitter/position inner-split ((win-w - 240) - nav-w)
         statusbar/set-text sbar "No file" 0
         statusbar/set-text sbar "Ln 1, Col 1" 1
         statusbar/set-text sbar "" 2

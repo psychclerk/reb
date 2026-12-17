@@ -129,6 +129,10 @@ class FakeGui:
         self.calls.append(("statusbar_set_text", sb, text, idx))
         self.status_texts.append(str(text))
 
+    def window_get_size(self, win):
+        # matches the 1280x820 main window declared in the VID view
+        return (1280, 820)
+
     def window_center(self, win):
         self.calls.append(("window_center", win))
 
@@ -197,11 +201,14 @@ class FakeGui:
     def splitter_min_size(self, sp, size):
         self.calls.append(("splitter_min_size", sp, size))
 
+    def splitter_position(self, sp, pos):
+        self.calls.append(("splitter_position", sp, pos))
+
     def splitter_split_vertical(self, sp, left, right, sash=200):
         self.calls.append(("splitter_split_vertical", sp, left, right, sash))
 
-    def editor(self, parent, text="", theme="dark", language="pylua",
-               face="Consolas", size=12):
+    def editor(self, parent, text="", theme="light", language="pylua",
+               face="Courier New", size=12):
         widget = self._rec("editor", parent, text, theme, language, face, size)
         self.editor_values[id(widget)] = str(text)
         return widget
