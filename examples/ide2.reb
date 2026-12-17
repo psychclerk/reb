@@ -1018,6 +1018,16 @@ demo: func [x] [
 
 title-str: rejoin [APP-NAME "  " VERSION]
 
+; keep the function nav pane at a quarter of the window width; the
+; sash counts from the left of the editor pane, which is the window
+; width minus the 240px file nav
+fit-nav-pane: func [width] [
+    if not none? inner-split [
+        nav-w: to-integer (width / 4)
+        splitter/position inner-split ((width - 240) - nav-w)
+    ]
+]
+
 view [
     title title-str
     win: window 1280x820
@@ -1112,12 +1122,10 @@ view [
         splitter/min-size main-split 160
         splitter/min-size inner-split 160
         table/column-width file-table 0 220
-        ; fix the function nav pane at a quarter of the window width
-        ; (the sash counts from the left of the editor pane, which is
-        ; window width minus the 240px file nav)
-        win-w: pick window/get-size win 1
-        nav-w: to-integer (win-w / 4)
-        splitter/position inner-split ((win-w - 240) - nav-w)
+        ; function nav pane: a quarter of the window width, kept in
+        ; step when the window is resized
+        fit-nav-pane (pick window/get-size win 1)
+        window/on-resize win (func [w wd ht] [fit-nav-pane wd])
         statusbar/set-text sbar "No file" 0
         statusbar/set-text sbar "Ln 1, Col 1" 1
         statusbar/set-text sbar "" 2

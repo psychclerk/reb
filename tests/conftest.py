@@ -150,6 +150,10 @@ class FakeGui:
         self.close_callbacks[id(win)] = callback
         self.calls.append(("window_on_close", win))
 
+    def window_on_resize(self, win, callback):
+        self.callbacks[("window_resize", id(win))] = callback
+        self.calls.append(("window_on_resize", win))
+
     def message(self, title="Message", text=""):
         self.messages.append((str(title), str(text)))
 

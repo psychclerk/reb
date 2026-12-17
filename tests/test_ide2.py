@@ -141,6 +141,15 @@ def test_ide2_function_nav_pane_is_quarter_width(ide2_ctx, fake_gui):
     pos = [c for c in fake_gui.calls
            if c[0] == "splitter_position" and c[1] is inner]
     assert pos and pos[-1][2] == 720, pos
+    # the pane tracks resizes: at 1600 wide the sash is
+    # 1600 - 240 - 1600/4 = 960
+    win = next(w for w in fake_gui.widgets if w["kind"] == "window")
+    cb = fake_gui.callbacks.get(("window_resize", id(win)))
+    assert cb is not None
+    cb(win, 1600, 900)
+    pos = [c for c in fake_gui.calls
+           if c[0] == "splitter_position" and c[1] is inner]
+    assert pos[-1][2] == 960, pos
 
 
 def test_ide2_find_dialog_autofits(ide2_ctx, fake_gui):
