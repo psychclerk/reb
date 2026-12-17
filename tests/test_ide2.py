@@ -92,6 +92,29 @@ def test_ide2_tab_title_survives_sync_page_change(ide2_ctx, fake_gui, monkeypatc
     assert titles and titles[-1] == "ide2.reb"
 
 
+def test_ide2_open_statusbar_names_the_opened_file(ide2_ctx, fake_gui):
+    # open-path's set-word and the recent-files loop words used to share
+    # the global 'p'; save-recent/rebuild-recent-menu clobbered it before
+    # the "Opened <name>" message read it, so the statusbar named a
+    # previously-opened (or oldest-recent) file instead of the new one.
+    from reb.natives import run_source
+    fake_gui.calls.clear()
+    run_source('Rebol []\nopen-path "todo.reb"\n', ctx=ide2_ctx)
+    run_source('Rebol []\nopen-path "hello.reb"\n', ctx=ide2_ctx)
+    opened = [c[2] for c in fake_gui.calls
+              if c[0] == "statusbar_set_text" and c[2].startswith("Opened ")]
+    assert opened[-2:] == ["Opened todo.reb", "Opened hello.reb"]
+
+
+def test_ide2_explorer_select_leaves_statusbar_file_alone(ide2_ctx, fake_gui):
+    # single-clicking an explorer row must not overwrite statusbar
+    # field 0 (the active tab's file name)
+    from reb.natives import run_source
+    fake_gui.calls.clear()
+    run_source('Rebol []\non-file-select file-table 0\n', ctx=ide2_ctx)
+    assert not any(c[0] == "statusbar_set_text" for c in fake_gui.calls)
+
+
 def test_ide2_menu_labels_carets_parsed(fake_gui, ide2_ctx):
     tabs = [c[2] for c in fake_gui.calls if c[0] == "menu_add"]
     assert any("\t" in t for t in tabs)

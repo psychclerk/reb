@@ -123,8 +123,11 @@ load-recent: func [] [
 
 save-recent: func [] [
     txt: ""
-    foreach p recent-files [
-        txt: rejoin [txt p "^/"]
+    ; rp, not p: reb set-words and loop words are global, and a loop
+    ; variable named p would clobber open-path's global 'p' while the
+    ; recent list is saved
+    foreach rp recent-files [
+        txt: rejoin [txt rp "^/"]
     ]
     attempt [write recent-path txt]
 ]
@@ -173,9 +176,9 @@ rebuild-recent-menu: func [] [
         menu_add recent-menu "(no recent files)" none
     ] [
         i: 0
-        foreach p recent-files [
-            lbl: rejoin [(to-string (i + 1)) ".  " (os/path/basename p)]
-            menu_add recent-menu lbl (make-recent-cb p)
+        foreach rp recent-files [
+            lbl: rejoin [(to-string (i + 1)) ".  " (os/path/basename rp)]
+            menu_add recent-menu lbl (make-recent-cb rp)
             i: i + 1
         ]
         menu_add_separator recent-menu
@@ -292,8 +295,11 @@ update-tab-title: func [t modified] [
 
 ; ---------- file operations ----------
 open-path: func [path] [
-    p: to-string path
-    existing: find-open-tab p
+    ; 'opened', not 'p': save-recent/rebuild-recent-menu loop over their
+    ; recent list and would overwrite a global 'p' before the status
+    ; message below reads it (the statusbar showed the wrong file name)
+    opened: to-string path
+    existing: find-open-tab opened
     if not none? existing [
         i: 0
         foreach t open-tabs [
@@ -305,13 +311,13 @@ open-path: func [path] [
         ]
         update-status
         refresh-navigator
-        add-recent p
+        add-recent opened
         return none
     ]
-    text: read-text p
-    new-tab p text
-    add-recent p
-    set-status (rejoin ["Opened " (os/path/basename p)])
+    text: read-text opened
+    new-tab opened text
+    add-recent opened
+    set-status (rejoin ["Opened " (os/path/basename opened)])
 ]
 
 on-new: func [] [
@@ -710,37 +716,40 @@ do-refresh: func [path] [
     ] [
         dirs: copy []
         files: copy []
-        foreach name entries [
-            either name/startswith "." [
+        ; loop word 'nm', not 'name': a loop word is a global set-word
+        ; here and would clobber new-tab's global 'name' (the tab-title
+        ; bug again)
+        foreach nm entries [
+            either nm/startswith "." [
                 ; skip hidden
             ] [
-                either name = "__pycache__" [
+                either nm = "__pycache__" [
                     ; skip
                 ] [
-                    full: os/path/join path name
+                    full: os/path/join path nm
                     either os/path/isdir full [
-                        append dirs name
+                        append dirs nm
                     ] [
-                        append files name
+                        append files nm
                     ]
                 ]
             ]
         ]
         sort dirs
         sort files
-        foreach name dirs [
-            append explorer-paths (os/path/join path name)
-            append/only rows reduce [name "File Folder" ""]
+        foreach nm dirs [
+            append explorer-paths (os/path/join path nm)
+            append/only rows reduce [nm "File Folder" ""]
         ]
-        foreach name files [
-            full: os/path/join path name
+        foreach nm files [
+            full: os/path/join path nm
             sz: attempt [os/path/getsize full]
             sz: either none? sz ["?"] [to-string sz]
-            parts: os/path/splitext name
+            parts: os/path/splitext nm
             ext: pick parts 2
             type-str: either ext = "" ["File"] [rejoin [ext " File"]]
             append explorer-paths full
-            append/only rows reduce [name type-str sz]
+            append/only rows reduce [nm type-str sz]
         ]
     ]
     table_rows file-table rows
@@ -771,11 +780,9 @@ on-file-double-click: func [tbl idx] [
 ]
 
 on-file-select: func [tbl idx] [
-    if idx >= 0 [
-        if idx < (length? explorer-paths) [
-            statusbar_set_text sbar (pick explorer-paths (idx + 1)) 0
-        ]
-    ]
+    ; no statusbar write: field 0 belongs to the active tab's file
+    ; (update-status); writing the hovered explorer path here made the
+    ; statusbar disagree with the code shown in the tab
 ]
 
 on-back: func [] [
