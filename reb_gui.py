@@ -1195,23 +1195,34 @@ def window_request_user_attention(win):
 
 def window_on_activate(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_ACTIVATE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetActive())
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetActive())
+            # without Skip() the default handler never runs and
+            # normal activation processing breaks
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_ACTIVATE, h)
 
 
 def window_on_resize(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_SIZE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetSize().width, evt.GetSize().height)
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetSize().width, evt.GetSize().height)
+            # Skip() lets the default EVT_SIZE handler run, which is
+            # what re-layouts the sizers/splitters on resize; without
+            # it a bound on-resize callback freezes the whole layout
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_SIZE, h)
 
 
 def window_on_move(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_MOVE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetPosition().x, evt.GetPosition().y)
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetPosition().x, evt.GetPosition().y)
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_MOVE, h)
 
 
 def window_on_key(win, callback):

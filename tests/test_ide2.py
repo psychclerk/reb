@@ -134,6 +134,27 @@ def test_ide2_editors_light_theme_courier(ide2_ctx, fake_gui):
         assert w["args"][4] == 12, w["args"]
 
 
+def test_rebgui_window_event_handlers_call_skip():
+    # a bound EVT_SIZE handler that never calls evt.Skip() swallows the
+    # default handler, and the default handler is what re-layouts the
+    # sizers/splitters: binding window/on-resize froze the whole IDE
+    # layout on resize. window_on_key and bind_event already Skip();
+    # these three must too.
+    import ast
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parents[1] / "reb_gui.py"
+    src = path.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    checked = 0
+    for fn in tree.body:
+        if isinstance(fn, ast.FunctionDef) and fn.name in (
+                "window_on_activate", "window_on_resize", "window_on_move"):
+            seg = ast.get_source_segment(src, fn)
+            assert "evt.Skip()" in seg, f"{fn.name} no longer calls evt.Skip()"
+            checked += 1
+    assert checked == 3
+
+
 def test_ide2_function_nav_pane_is_quarter_width(ide2_ctx, fake_gui):
     # window is 1280 wide, the file nav takes 240, so the function
     # nav sash must sit at 1280 - 240 - 1280/4 = 720
