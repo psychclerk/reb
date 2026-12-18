@@ -134,6 +134,18 @@ def test_ide2_editors_light_theme_courier(ide2_ctx, fake_gui):
         assert w["args"][4] == 12, w["args"]
 
 
+def test_rebgui_start_styling_is_version_adaptive():
+    # wxPython >= 4.2 removed the style-mask parameter from
+    # StartStyling(); a direct two-arg call raised
+    # TypeError on every SCN_STYLENEEDED event in the field.
+    # Styling must go through _editor_start_styling.
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "reb_gui.py") \
+        .read_text(encoding="utf-8")
+    assert ".StartStyling(start, 0xFF)" not in src
+    assert "_editor_start_styling" in src
+
+
 def test_rebgui_binds_stc_events_via_event_binders():
     # Bind() needs the EVT_STC_* PyEventBinder; the wxEVT_STC_* name is
     # a raw event-type int on some wx builds and its Bind raised

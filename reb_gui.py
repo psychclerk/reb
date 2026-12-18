@@ -5930,8 +5930,24 @@ def _editor_is_reb(e):
     return bool(getattr(e, "_sc_reb_mode", False))
 
 
+def _editor_start_styling(e, start):
+    # wxPython >= 4.2 removed the style-mask parameter from
+    # StartStyling(); older builds require it. Remember per editor
+    # which form works.
+    if getattr(e, "_sc_ss_one_arg", False):
+        e.StartStyling(start)
+        return
+    try:
+        e.StartStyling(start, 0xFF)
+    except TypeError:
+        e._sc_ss_one_arg = True
+        e.StartStyling(start)
+
+
 def _editor_reb_style(e, evt):
     """Container-lexer styling for reb mode (SCN_STYLENEEDED)."""
+    if getattr(e, "_sc_reb_style_dead", False):
+        return
     try:
         end = evt.GetPosition()
         start = e.GetEndStyled()
@@ -5945,7 +5961,7 @@ def _editor_reb_style(e, evt):
         if not text:
             return
         styles = _REB_HELPER.tokenize_reb(text)
-        e.StartStyling(start, 0xFF)
+        _editor_start_styling(e, start)
         i = 0
         n = len(styles)
         while i < n:
@@ -5958,7 +5974,16 @@ def _editor_reb_style(e, evt):
     except RuntimeError:
         raise
     except Exception:
-        _log.exception("reb styling failed")
+        # degrade once, quietly: retrying per keystroke only spams
+        # the console; the Python lexer keyword sets are still loaded
+        _log.exception(
+            "reb styling failed; this editor falls back to the Python lexer")
+        e._sc_reb_style_dead = True
+        try:
+            e.SetLexer(stc.STC_LEX_PYTHON)
+            e.Colourise(0, -1)
+        except Exception:
+            pass
 
 
 def _rebuild_keyword_sets(e):
