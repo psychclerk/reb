@@ -289,7 +289,29 @@ def _join(ctx, args):
 @_native("rejoin", 1)
 def _rejoin(ctx, args):
     b = args[0]
-    if isinstance(b, Block):
+    if type(b) is Block:
+        # fast path for blocks of plain values and words (no paths, parens
+        # or infix operators): resolve words directly instead of running
+        # the interpreter per element - hot loops rejoin constantly
+        ops = ctx.eval_ref.operators
+        fast = True
+        for v in b:
+            t = type(v)
+            if t is Word:
+                if v.name in ops:
+                    fast = False
+                    break
+            elif t is Path or t is Paren:
+                fast = False
+                break
+        if fast:
+            from .jitrt import wexpr
+            return "".join(
+                form_value(wexpr(ctx, v.name, getattr(v, "line", 0)))
+                if type(v) is Word
+                else form_value(ctx.get(v.name, getattr(v, "line", 0)))
+                if type(v) is GetWord else form_value(v)
+                for v in b)
         ev = ctx.eval_ref
         out = []
         i = 0

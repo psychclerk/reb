@@ -106,6 +106,14 @@ def wexpr(ctx, name, line=0):
     """Evaluate a word as an expression with nothing consumable after it."""
     ev_ref = ctx.eval_ref
     value = ctx.get(name, line)
+    if type(value) in (int, float, str):
+        # fast path: plain values dominate reads inside hot loops
+        return value
+    if isinstance(value, _RebClosure):
+        # zero-arg callable semantics: collect_py_args on an empty block
+        # binds nothing, and _RebClosure.__call__ is lenient - so a bare
+        # word read of a compiled function is just value()
+        return value()
     if isinstance(value, Native):
         if value.arity > 0:
             raise RebolError(f"{name}: missing argument for {value}", line)
@@ -129,6 +137,8 @@ def pexpr(ctx, path, line=0):
     """Evaluate a path as an expression with nothing consumable after it."""
     ev_ref = ctx.eval_ref
     obj = ev_ref._resolve_segments(path.segments, ctx, path)
+    if isinstance(obj, _RebClosure):
+        return obj()
     if isinstance(obj, Native):
         if obj.arity > 0:
             raise RebolError(f"{path}: missing argument for {obj}", path.line)
@@ -183,10 +193,12 @@ class _RebClosure:
 
     def __call__(self, *args):
         local = Context(parent=self._ctx)
+        v = local.vars
+        nargs = len(args)
         for idx, name in enumerate(self._params):
-            local.define(name, args[idx] if idx < len(args) else NONE)
+            v[name] = args[idx] if idx < nargs else NONE
         for name in self._locals:
-            local.define(name, NONE)
+            v[name] = NONE
         try:
             return self._fn(local)
         except ReturnSignal as r:

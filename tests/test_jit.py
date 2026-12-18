@@ -315,3 +315,61 @@ print w
     expected = _run_interpreted(script)
     got = _run_jit(tmp_path, script)
     assert got == expected
+
+
+def test_jit_loop_invariant_reads_hoisted(tmp_path):
+    from reb.compiler import compile_script
+    script = '''Rebol []
+test-arith: func [n] [
+    aa: 1
+    bb: 2
+    cc: 0
+    loop n [
+        cc: (aa + bb) * 2 - 1
+    ]
+]
+test-arith 100
+print cc
+'''
+    code, _ = compile_script(script)
+    # aa/bb resolved once before the loop, referenced as plain temps inside
+    assert "__rt.wexpr(__ctx, 'aa')" in code
+    lines = code.splitlines()
+    hoist_idx = [i for i, ln in enumerate(lines) if "__h" in ln and "'aa'" in ln][0]
+    for_idx = [i for i, ln in enumerate(lines) if "for __it" in ln][0]
+    assert hoist_idx < for_idx
+    assert "__rt.wexpr(__ctx, 'aa')" not in "".join(lines[for_idx:])
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+
+
+def test_jit_closure_word_not_hoisted_out_of_loop(tmp_path):
+    # regression: `counter: make-counter` must NOT be treated as a plain
+    # word (func is a native, so the old classification marked the
+    # closure plain and hoisted the call out of the loop - the loop body
+    # then ran once instead of n times)
+    from reb.compiler import compile_script
+    script = '''Rebol []
+make-counter: func [] [
+    count: 0
+    increment: func [] [
+        count: count + 1
+        return count
+    ]
+    return :increment
+]
+n: 50
+counter: make-counter
+loop n [
+    counter
+]
+print count
+'''
+    code, _ = compile_script(script)
+    assert "'counter'" not in "".join(ln for ln in code.splitlines()
+                                      if ln.startswith("__h"))
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+    assert got.strip() == "50"

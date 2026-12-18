@@ -50,7 +50,7 @@ from .values import (
     SetWord, Word,
 )
 
-JIT_VERSION = 4  # v4: literal hoisting, constant folding, path native calls
+JIT_VERSION = 5  # v5: loop-invariant read hoisting, closure fast paths
 
 _NUM_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 _INF = float("inf")
@@ -81,6 +81,14 @@ class Compiler:
         # hoisted literal constants (block literals, paths), emitted at
         # module level so loops do not rebuild them per iteration
         self.consts = []
+        # words every assignment has proven to hold a plain (non-callable)
+        # reb value, and words known to hold callables - feeds loop read
+        # hoisting
+        self.plain_words = set()
+        self.callable_words = set()
+        # active loop-invariant read hoists (word -> python temp), used
+        # while compiling a loop body
+        self.hoisted = {}
 
     # ---------- program ----------
 
@@ -96,6 +104,83 @@ class Compiler:
         name = f"__k{len(self.consts) + 1}"
         self.consts.append(f"{name} = {expr}")
         return name
+
+    # ---------- loop-invariant read hoisting ----------
+
+    # natives that can rebind arbitrary words or evaluate code built at
+    # runtime; a loop body containing them is not hoistable
+    _HOIST_ABORT = frozenset(("do", "set"))
+
+    def _note_setword(self, name, nxt):
+        """Track what a set-word was last assigned, so loop read hoisting
+        only fires for words proven to hold plain (non-callable) values."""
+        t = type(nxt)
+        if t is Word:
+            wn = nxt.name
+            plain = (wn not in self.operators and wn != "import"
+                     # func/does/function are natives, but a set-word whose
+                     # RHS is one of them defines a callable
+                     and wn not in ("func", "function", "has", "does")
+                     and (wn in self.plain_words or wn in self.natives))
+        elif t is GetWord:
+            plain = nxt.name in self.plain_words or nxt.name in self.natives
+        elif t is LitWord:
+            plain = True
+        else:
+            plain = (isinstance(nxt, (int, float, str, bool, Pair))
+                     or t is Block or nxt is NONE)
+        if plain:
+            self.plain_words.add(name)
+            self.callable_words.discard(name)
+        else:
+            self.plain_words.discard(name)
+            self.callable_words.add(name)
+
+    def _scan_hoist_body(self, items, bound, reads):
+        """Collect names bound during a loop body (set-words, nested loop
+        vars) and every word read, recursively."""
+        i = 0
+        n = len(items)
+        while i < n:
+            v = items[i]
+            t = type(v)
+            if t is SetWord:
+                bound.add(v.name)
+            elif t is SetPath:
+                if v.segments and type(v.segments[0]) is Word:
+                    bound.add(v.segments[0].name)
+            elif t is Word:
+                name = v.name
+                if name not in self.operators:
+                    reads.append(name)
+                    if name in ("repeat", "foreach") and i + 1 < n \
+                            and type(items[i + 1]) is Word:
+                        bound.add(items[i + 1].name)
+                        i += 2
+                        continue
+            elif t is Block or t is Paren:
+                self._scan_hoist_body(list(v), bound, reads)
+            i += 1
+
+    def _loop_hoists(self, body, loop_var):
+        """Words whose reads can be hoisted out of a loop over `body`.
+
+        Conservative: the body must not call script functions (they can
+        rebind globals), must not use do/set, must not assign the word,
+        and the word must only ever have been assigned plain values."""
+        bound, reads = set(), []
+        self._scan_hoist_body(list(body), bound, reads)
+        if loop_var:
+            bound.add(loop_var)
+        for r in reads:
+            if r in self.func_defs or r in self._HOIST_ABORT:
+                return {}
+        out = {}
+        for name in dict.fromkeys(reads):
+            if name in self.plain_words and name not in bound:
+                self.tmp += 1
+                out[name] = f"__h{self.tmp}"
+        return out
 
     # ---------- statements ----------
 
@@ -177,6 +262,7 @@ class Compiler:
         if i + 1 >= len(items):
             raise _Unsupported()
         nxt = items[i + 1]
+        self._note_setword(name, nxt)
         if type(nxt) is Word and nxt.name in ("func", "function", "has") \
                 and i + 3 < len(items) \
                 and type(items[i + 2]) is Block and type(items[i + 3]) is Block:
@@ -254,6 +340,18 @@ class Compiler:
             return f"__rt.wexpr(__ctx, {items[i].name!r})", i + 1
         raise _Unsupported()
 
+    def _emit_hoists(self, lines, body, loop_var, pad):
+        """Emit loop-invariant read hoists; returns (hoist_dict, saved)."""
+        hoists = self._loop_hoists(body, loop_var)
+        saved = self.hoisted
+        if hoists:
+            merged = dict(saved)
+            merged.update(hoists)
+            self.hoisted = merged
+            for name, tmp in hoists.items():
+                lines.append(f"{pad}{tmp} = __rt.wexpr(__ctx, {name!r})")
+        return hoists, saved
+
     def _body_lines(self, body, pad, in_func, in_loop, track_last):
         inner = []
         self.compile_block_into(inner, list(body), pad, in_func, in_loop,
@@ -327,13 +425,17 @@ class Compiler:
             return j + 1
         self.tmp += 1
         it = f"__it{self.tmp}"
+        hoists = self._emit_hoists(lines, body, w.name, pad)
         lines.append(f"{pad}for {it} in __rt.items({series}):")
         lines.append(f"{pad}    __rt.s(__ctx, {w.name!r}, {it})")
         if track_last:
             lines.append(f"{pad}    __last = __rt.NONE")
-        inner = self._body_lines(body, pad + "    ", in_func, True,
-                                 track_last)
-        lines.extend(inner if inner else [pad + "    pass"])
+        try:
+            inner = self._body_lines(body, pad + "    ", in_func, True,
+                                     track_last)
+            lines.extend(inner if inner else [pad + "    pass"])
+        finally:
+            self.hoisted = hoists[1]
         return j + 1
 
     def compile_repeat(self, lines, items, i, pad, in_func, in_loop,
@@ -357,13 +459,17 @@ class Compiler:
             return j + 1
         self.tmp += 1
         it = f"__it{self.tmp}"
+        hoists = self._emit_hoists(lines, body, w.name, pad)
         lines.append(f"{pad}for {it} in range(1, int({count}) + 1):")
         lines.append(f"{pad}    __rt.s(__ctx, {w.name!r}, {it})")
         if track_last:
             lines.append(f"{pad}    __last = __rt.NONE")
-        inner = self._body_lines(body, pad + "    ", in_func, True,
-                                 track_last)
-        lines.extend(inner if inner else [pad + "    pass"])
+        try:
+            inner = self._body_lines(body, pad + "    ", in_func, True,
+                                     track_last)
+            lines.extend(inner if inner else [pad + "    pass"])
+        finally:
+            self.hoisted = hoists[1]
         return j + 1
 
     def compile_loop(self, lines, items, i, pad, in_func, in_loop,
@@ -384,12 +490,16 @@ class Compiler:
             return j + 1
         self.tmp += 1
         it = f"__it{self.tmp}"
+        hoists = self._emit_hoists(lines, body, None, pad)
         lines.append(f"{pad}for {it} in range(int({count})):")
         if track_last:
             lines.append(f"{pad}    __last = __rt.NONE")
-        inner = self._body_lines(body, pad + "    ", in_func, True,
-                                 track_last)
-        lines.extend(inner if inner else [pad + "    pass"])
+        try:
+            inner = self._body_lines(body, pad + "    ", in_func, True,
+                                     track_last)
+            lines.extend(inner if inner else [pad + "    pass"])
+        finally:
+            self.hoisted = hoists[1]
         return j + 1
 
     def compile_while(self, lines, items, i, pad, in_func, in_loop,
@@ -516,6 +626,9 @@ class Compiler:
                                                  in_arg=True)
                     args.append(acode)
                 return f"__rt.fcall(__ctx, {name!r}, [{', '.join(args)}])", j
+            if name in self.hoisted:
+                # loop-invariant read: resolved once before the loop
+                return self.hoisted[name], i + 1
             if self._consumable_after(items, i + 1) and not in_arg:
                 raise _Unsupported()
             return f"__rt.wexpr(__ctx, {name!r})", i + 1
