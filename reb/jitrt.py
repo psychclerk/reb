@@ -91,6 +91,14 @@ def call(ctx, name, args, line=0):
         raise RebolError(f"{name}: {e}", line)
 
 
+def fcall(ctx, name, args, line=0):
+    """Call a script-defined function (or whatever the word now holds)."""
+    value = ctx.get(name, line)
+    if isinstance(value, _RebClosure):
+        return value(*args)
+    return ctx.eval_ref.call_value(value, args, ctx)
+
+
 def wexpr(ctx, name, line=0):
     """Evaluate a word as an expression with nothing consumable after it."""
     ev_ref = ctx.eval_ref

@@ -11,12 +11,19 @@ runtime through reb.jitrt:
 - natives with static arity (print, rejoin, append, import, view, ...)
   become ``__rt.call(ctx, name, [...])``.
 
-Anything the static compiler cannot prove - calls to script-defined
-functions or Python callables with arguments (dynamic arity), paths
-followed by arguments, multi-statement parens - falls back to the
-normal interpreter for the remainder of the enclosing block, so a
-compiled script is always semantically identical to the interpreted
-one. `run_jit` caches the generated source as ``<script>.jit.py`` next
+Script-defined function calls whose definition was seen earlier
+compile with their static arity (name: func [spec] [...] records the
+params); call arguments resolve bare words at runtime with
+zero-arity-callable semantics (__rt.wexpr). Known limits, documented
+in favour of compiling hot loops: a word reassigned to a callable of
+a different arity after a call site, or a multi-argument callable
+stored in a word used as a call argument, does not reproduce the
+interpreter's statement-splicing behaviour in compiled code.
+
+Anything the static compiler cannot prove - paths followed by
+arguments, multi-statement parens, forward-referenced function calls
+- falls back to the normal interpreter for the remainder of the
+enclosing block. `run_jit` caches the generated source as ``<script>.jit.py`` next
 to the script and pre-compiles imported ``.pylua`` modules to native
 Python with pyluacompiler.
 """
@@ -35,7 +42,7 @@ from .values import (
     SetWord, Word,
 )
 
-JIT_VERSION = 2  # v2: word counts/series before loop bodies compile
+JIT_VERSION = 3  # v3: user calls + word args compile (fcall/wexpr)
 
 
 class _Unsupported(Exception):
@@ -55,6 +62,11 @@ class Compiler:
         self.natives = _native_table()
         self.operators = set(_OPERATORS)
         self.tmp = 0
+        # script-defined function arities seen so far (name -> params);
+        # lets `f x y` compile as a real call instead of bailing to the
+        # interpreter. A word reassigned to a different arity after the
+        # call site is compiled is not supported (documented limit).
+        self.func_defs = {}
 
     # ---------- program ----------
 
@@ -171,6 +183,8 @@ class Compiler:
     def compile_func_def(self, lines, spec, body, name, pad, track_last,
                          next_i):
         params, locals_ = self.func_spec(spec)
+        # record before compiling the body so recursion compiles
+        self.func_defs[name] = list(params)
         self.tmp += 1
         fname = f"__fn{self.tmp}"
         inner = [f"{pad}    __last = __rt.NONE"]
@@ -387,12 +401,14 @@ class Compiler:
 
     # ---------- expressions ----------
 
-    def compile_expr(self, items, i, in_func, in_loop):
-        code, i = self.compile_operand(items, i, in_func, in_loop)
+    def compile_expr(self, items, i, in_func, in_loop, in_arg=False):
+        code, i = self.compile_operand(items, i, in_func, in_loop,
+                                       in_arg=in_arg)
         while i < len(items):
             v = items[i]
             if type(v) is Word and v.name in self.operators:
-                rhs, i = self.compile_operand(items, i + 1, in_func, in_loop)
+                rhs, i = self.compile_operand(items, i + 1, in_func, in_loop,
+                                              in_arg=in_arg)
                 code = f"__rt.op({v.name!r}, {code}, {rhs})"
             else:
                 break
@@ -412,7 +428,7 @@ class Compiler:
             return False
         return True
 
-    def compile_operand(self, items, i, in_func, in_loop):
+    def compile_operand(self, items, i, in_func, in_loop, in_arg=False):
         if i >= len(items):
             raise _Unsupported()
         v = items[i]
@@ -439,10 +455,24 @@ class Compiler:
                         j += 1
                     else:
                         acode, j = self.compile_expr(items, j, in_func,
-                                                     in_loop)
+                                                     in_loop, in_arg=True)
                         args.append(acode)
                 return f"__rt.call(__ctx, {name!r}, [{', '.join(args)}])", j
-            if self._consumable_after(items, i + 1):
+            if name in self.func_defs:
+                params = self.func_defs[name]
+                if not params:
+                    # zero arity consumes nothing, whatever follows
+                    return f"__rt.fcall(__ctx, {name!r}, [])", i + 1
+                args = []
+                j = i + 1
+                for _ in params:
+                    if j >= len(items):
+                        raise _Unsupported()
+                    acode, j = self.compile_expr(items, j, in_func, in_loop,
+                                                 in_arg=True)
+                    args.append(acode)
+                return f"__rt.fcall(__ctx, {name!r}, [{', '.join(args)}])", j
+            if self._consumable_after(items, i + 1) and not in_arg:
                 raise _Unsupported()
             return f"__rt.wexpr(__ctx, {name!r})", i + 1
         if t is Path:

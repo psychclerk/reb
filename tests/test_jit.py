@@ -212,3 +212,50 @@ print seen
     expected = _run_interpreted(script)
     got = _run_jit(tmp_path, script)
     assert got == expected
+
+
+def test_jit_user_calls_and_word_args_compile():
+    from reb.compiler import compile_script
+    code, _ = compile_script('''Rebol []
+f: func [x] [return x * 2]
+r: f 21
+''')
+    assert "__rt.fcall(__ctx, 'f'," in code and "__rt.dob" not in code
+    code, _ = compile_script('''Rebol []
+lst: copy []
+x: 42
+append lst x
+''')
+    assert "__rt.call(__ctx, 'append', [__rt.wexpr" in code
+    assert "__rt.dob" not in code
+    # zero-arity user calls compile even when followed by more statements
+    code, _ = compile_script('''Rebol []
+tick: func [] [return 1]
+n: tick
+loop n []
+''')
+    assert "__rt.fcall(__ctx, 'tick', [])" in code and "__rt.dob" not in code
+
+
+def test_jit_user_calls_match_interpreted(tmp_path):
+    script = '''Rebol []
+dummy: func [x] [
+    return x * 2
+]
+total: 0
+repeat idx 5 [
+    total: total + dummy idx
+]
+lst: copy []
+append lst dummy 3
+append lst total
+d: dict []
+pairs: copy []
+append pairs "k"
+append pairs lst
+print total
+print last lst
+'''
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
