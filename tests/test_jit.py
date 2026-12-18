@@ -373,3 +373,75 @@ print count
     got = _run_jit(tmp_path, script)
     assert got == expected
     assert got.strip() == "50"
+
+
+def test_jit_benchmark_shape_zero_fallbacks(tmp_path):
+    # run-benchmark shape: path calls + param-held function calls must
+    # compile via runtime-probed guards, with NO interpreter fallback
+    from reb.compiler import compile_script
+    script = '''Rebol []
+time-mod: import "time"
+kernel: func [n] [
+    total: 0
+    repeat idx n [
+        total: total + idx
+    ]
+    return total
+]
+run-bench: func [name n fn] [
+    prin rejoin ["run " name " "]
+    start: time-mod/perf_counter
+    fn n
+    duration: time-mod/perf_counter - start
+    print rejoin ["done " name]
+    return duration
+]
+d: run-bench "k" 100 :kernel
+if d > 0 [
+    print "positive"
+]
+'''
+    code, _ = compile_script(script)
+    lines = code.splitlines()
+    dobs = [i for i, ln in enumerate(lines) if "__rt.dob(" in ln]
+    real = [i for i in dobs if lines[i - 1].strip() != "else:"]
+    assert real == [], f"real fallbacks at {[lines[i][:80] for i in real]}"
+    assert "__rt.pprobe(__ctx" in code
+    assert "__rt.arity_ok(__ctx, 'fn', 1)" in code
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+    assert "done k" in got and "positive" in got
+
+
+def test_jit_path_guard_needs_args_falls_back(tmp_path):
+    # a module function requiring an argument: the probe must return
+    # NEEDS_ARGS and the interpreter branch must produce the same result
+    script = '''Rebol []
+time-mod: import "time"
+stamp: time-mod/ctime 0
+print stamp
+x: 1
+y: 2
+z: x - y
+print z
+'''
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+
+
+def test_jit_word_head_path_not_guarded(tmp_path):
+    # regression: `print d/a` is a call with a path argument - the path
+    # guard must not treat the word as an assignment target and drop it
+    script = '''Rebol []
+d: dict [a 1 b 2]
+d/a: 42
+print d/a
+square-7: 49
+print square-7
+'''
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+    assert "42" in got

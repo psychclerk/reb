@@ -9,7 +9,7 @@ runs the remaining raw items through the normal interpreter.
 import inspect
 import keyword
 
-from .evaluator import Context, Native, _OPERATORS, make_function
+from .evaluator import Context, GuiFamily, Native, _OPERATORS, make_function
 from .values import (
     NONE, Block, BreakSignal, GetWord, LitWord, Pair, Paren, Path, RebolError,
     ReturnSignal, RebolFunction, SetPath, SetWord, Word, truthy,
@@ -71,6 +71,95 @@ def PR(x, y, line=0):
 def dob(ctx, block):
     """Run raw reb items through the normal interpreter."""
     return ctx.eval_ref.do_block(block, ctx)
+
+
+class _NeedsArgs:
+    """Sentinel: the callable needs different arguments than compiled."""
+
+    def __repr__(self):
+        return "!NEEDS-ARGS"
+
+
+NEEDS_ARGS = _NeedsArgs()
+
+
+def pprobe(ctx, path, next_is_value):
+    """Evaluate a path statement whose argument consumption is unknown.
+
+    Mirrors eval_path + collect_py_args: callables with a zero-parameter
+    signature consume nothing whatever follows; opaque callables consume
+    only explicit-value tokens (next_is_value reports whether one
+    follows); anything else needs arguments the compiled code did not
+    supply. Returns the value, or NEEDS_ARGS when the caller must hand
+    the remaining block to the interpreter."""
+    ev = ctx.eval_ref
+    obj = ev._resolve_segments(path.segments, ctx, path)
+    if isinstance(obj, GuiFamily):
+        base = getattr(obj.gui, obj.family, None)
+        if callable(base):
+            obj = base
+    if isinstance(obj, Native):
+        if obj.arity == 0:
+            return obj.fn(ctx, [])
+        return NEEDS_ARGS
+    if isinstance(obj, RebolFunction):
+        if not obj.params:
+            return ev.call_value(obj, [], ctx)
+        return NEEDS_ARGS
+    if isinstance(obj, _RebClosure):
+        if not obj._params:
+            return obj()
+        return NEEDS_ARGS
+    if callable(obj):
+        try:
+            sig = inspect.signature(obj)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is None:
+            # opaque: consumes only explicit values, never plain words
+            if next_is_value:
+                return NEEDS_ARGS
+            return obj()
+        if len(sig.parameters) == 0:
+            return obj()
+        return NEEDS_ARGS
+    return obj
+
+
+def arity_ok(ctx, name, k, line=0):
+    """Would the interpreter make `name` consume exactly k operands?
+
+    Pure check, no side effects. True only for callables whose
+    signature forces exactly k positional arguments (no optionals, no
+    *args, no literal slots) - everything else lets the caller fall
+    back to the interpreter."""
+    value = ctx.get(name, line)
+    if isinstance(value, GuiFamily):
+        base = getattr(value.gui, value.family, None)
+        if callable(base):
+            value = base
+    if isinstance(value, Native):
+        return value.arity == k and not value.literal
+    if isinstance(value, RebolFunction):
+        return len(value.params) == k
+    if isinstance(value, _RebClosure):
+        return len(value._params) == k
+    if callable(value):
+        try:
+            sig = inspect.signature(value)
+        except (TypeError, ValueError):
+            return False
+        params = list(sig.parameters.values())
+        if len(params) != k:
+            return False
+        for p in params:
+            if p.kind not in (inspect.Parameter.POSITIONAL_ONLY,
+                              inspect.Parameter.POSITIONAL_OR_KEYWORD):
+                return False
+            if p.default is not inspect.Parameter.empty:
+                return False
+        return True
+    return k == 0
 
 
 def ev(ctx, v):

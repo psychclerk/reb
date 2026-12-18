@@ -27,10 +27,18 @@ a different arity after a call site, or a multi-argument callable
 stored in a word used as a call argument, does not reproduce the
 interpreter's statement-splicing behaviour in compiled code.
 
-Anything the static compiler cannot prove - paths followed by
-arguments, multi-statement parens, forward-referenced function calls
-- falls back to the normal interpreter for the remainder of the
-enclosing block. `run_jit` caches the generated source as ``<script>.jit.py`` next
+Statements whose argument consumption is decided only at runtime
+(``time-mod/perf_counter`` style module paths followed by arguments,
+and callables held in words/params followed by arguments - ``fn n``)
+compile as a runtime-probed guard instead of falling back: a probe
+(``__rt.pprobe`` / ``__rt.arity_ok``) decides whether the callee
+takes exactly the statically consumed arguments. If it does, the
+rest of the block stays compiled; if it reports NEEDS_ARGS, the
+remaining raw items are executed by the interpreter (``__rt.dob``)
+for that one statement. The probe costs nothing per loop iteration:
+guards wrap whole statements, so each runs once per statement
+execution, and the probed object (Native, RebolFunction, py
+callable) never changes between runs of the same site in practice. `run_jit` caches the generated source as ``<script>.jit.py`` next
 to the script and pre-compiles imported ``.pylua`` modules to native
 Python with pyluacompiler.
 """
@@ -50,7 +58,7 @@ from .values import (
     SetWord, Word,
 )
 
-JIT_VERSION = 5  # v5: loop-invariant read hoisting, closure fast paths
+JIT_VERSION = 6  # v6: runtime-probed guards for paths and param calls
 
 _NUM_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 _INF = float("inf")
@@ -194,11 +202,134 @@ class Compiler:
                 i = self.compile_stmt(lines, items, i, pad, in_func, in_loop,
                                       track_last)
             except _Unsupported:
+                if self._try_path_guard(lines, items, start, pad, in_func,
+                                        in_loop, track_last):
+                    return
+                if self._try_call_guard(lines, items, start, pad, in_func,
+                                        in_loop, track_last):
+                    return
                 rest = self.lit_block(items[start:])
                 self._emit(lines, pad, track_last,
                            f"__rt.dob(__ctx, {rest})")
                 return
         return
+
+    # ---------- runtime-probed statement guards ----------
+
+    def _next_is_value(self, items, i):
+        """Would the token at i be greedily consumed by an opaque
+        callable? Mirrors Evaluator._GREEDY_ARG_TYPES."""
+        if i >= len(items):
+            return False
+        v = items[i]
+        if isinstance(v, bool):
+            return False
+        return isinstance(v, (str, int, float, Pair, Paren, GetWord,
+                              LitWord))
+
+    def _guard_else(self, lines, items, start, pad, track_last):
+        lines.append(f"{pad}else:")
+        tail = f"__rt.dob(__ctx, {self.lit_block(items[start:])})"
+        lines.append(f"{pad}    " + (f"__last = {tail}" if track_last
+                                      else tail))
+
+    def _try_path_guard(self, lines, items, start, pad, in_func, in_loop,
+                        track_last):
+        """`set-word path ...` / `path ...` where the path's argument
+        consumption is decided at runtime (module attributes, gui
+        families). The probe value may also head an infix chain
+        (`duration: time-mod/perf_counter - start`). If the callable
+        wants no arguments everything stays compiled; otherwise the
+        whole remainder of the block runs interpreted. Builds the guard
+        body before emitting anything so a failure inside falls back to
+        the plain dob path cleanly."""
+        n = len(items)
+        if start + 1 >= n:
+            return False
+        head, path = items[start], items[start + 1]
+        # SetWord only: for `x: path ...` the path is unambiguously the
+        # RHS start. A plain word followed by a path (print d/a) is a
+        # call whose argument consumption differs - not this guard.
+        if type(head) is not SetWord or type(path) is not Path:
+            return False
+        self.tmp += 1
+        tv = f"__v{self.tmp}"
+        niv = "True" if self._next_is_value(items, start + 2) else "False"
+        inner_pad = pad + "    "
+        inner = []
+        if type(head) is SetWord:
+            # a probe result is never callable (zero-arg callables are
+            # invoked by the probe), so the assigned word is plain and
+            # later reads - including ones inside this very guard body -
+            # skip the consumable-after bail
+            self.plain_words.add(head.name)
+            self.callable_words.discard(head.name)
+        try:
+            code, j = self._expr_from(tv, items, start + 2, in_func, in_loop)
+            if type(head) is SetWord:
+                stmt = f"__rt.s(__ctx, {head.name!r}, {code})"
+            else:
+                stmt = code
+            inner.append(inner_pad + (f"__last = {stmt}" if track_last
+                                      else stmt))
+            self.compile_block_into(inner, items[j:], inner_pad,
+                                    in_func, in_loop, track_last)
+        except _Unsupported:
+            if type(head) is SetWord:
+                self.plain_words.discard(head.name)
+            return False
+        lines.append(f"{pad}{tv} = __rt.pprobe(__ctx, "
+                     f"{self.lit(path)}, {niv})")
+        lines.append(f"{pad}if {tv} is not __rt.NEEDS_ARGS:")
+        lines.extend(inner)
+        self._guard_else(lines, items, start, pad, track_last)
+        return True
+
+    def _try_call_guard(self, lines, items, start, pad, in_func, in_loop,
+                        track_last):
+        """`fn arg` / `set-word fn arg` where fn's arity is unknown at
+        compile time (parameter-held functions). arity_ok checks at
+        runtime that the interpreter would consume exactly one operand;
+        if not, the remainder runs interpreted."""
+        n = len(items)
+        head = items[start]
+        if type(head) is SetWord:
+            if start + 1 >= n:
+                return False
+            callee, arg_start = items[start + 1], start + 2
+        elif type(head) is Word and head.name not in self.operators \
+                and head.name not in self.natives \
+                and head.name not in self.func_defs:
+            callee, arg_start = head, start + 1
+        else:
+            return False
+        if type(callee) is not Word or callee.name in self.operators \
+                or callee.name in self.natives \
+                or callee.name in self.func_defs:
+            return False
+        if arg_start > n:
+            return False
+        try:
+            acode, j = self.compile_expr(items, arg_start, in_func, in_loop,
+                                         in_arg=True)
+        except _Unsupported:
+            return False
+        self.tmp += 1
+        tv = f"__v{self.tmp}"
+        lines.append(f"{pad}{tv} = __rt.arity_ok(__ctx, "
+                     f"{callee.name!r}, 1)")
+        lines.append(f"{pad}if {tv}:")
+        call = f"__rt.fcall(__ctx, {callee.name!r}, [{acode}])"
+        if type(head) is SetWord:
+            call = f"__rt.s(__ctx, {head.name!r}, {call})"
+        lines.append(f"{pad}    " + (f"__last = {call}" if track_last
+                                      else call))
+        inner = []
+        self.compile_block_into(inner, items[j:], pad + "    ",
+                                in_func, in_loop, track_last)
+        lines.extend(inner)
+        self._guard_else(lines, items, start, pad, track_last)
+        return True
 
     def _emit(self, lines, pad, track_last, expr):
         lines.append(f"{pad}__last = {expr}" if track_last
@@ -533,12 +664,16 @@ class Compiler:
     def compile_expr(self, items, i, in_func, in_loop, in_arg=False):
         code, i = self.compile_operand(items, i, in_func, in_loop,
                                        in_arg=in_arg)
+        return self._expr_from(code, items, i, in_func, in_loop)
+
+    def _expr_from(self, code, items, i, in_func, in_loop):
+        """Extend a pre-compiled left value with the infix operator chain
+        starting at i (shared by compile_expr and the path guard)."""
         while i < len(items):
             v = items[i]
             if type(v) is Word and v.name in self.operators:
                 opname = v.name
-                rhs, i = self.compile_operand(items, i + 1, in_func, in_loop,
-                                              in_arg=in_arg)
+                rhs, i = self.compile_operand(items, i + 1, in_func, in_loop)
                 folded = self._fold(opname, code, rhs)
                 code = folded if folded is not None \
                     else f"__rt.op({opname!r}, {code}, {rhs})"
@@ -629,6 +764,10 @@ class Compiler:
             if name in self.hoisted:
                 # loop-invariant read: resolved once before the loop
                 return self.hoisted[name], i + 1
+            if name in self.plain_words:
+                # proven non-callable: the interpreter would consume
+                # nothing after it, whatever follows
+                return f"__rt.wexpr(__ctx, {name!r})", i + 1
             if self._consumable_after(items, i + 1) and not in_arg:
                 raise _Unsupported()
             return f"__rt.wexpr(__ctx, {name!r})", i + 1
@@ -845,11 +984,23 @@ def run_jit(path):
         sys.path.insert(0, script_dir)
     precompile_pylua_imports(body, script_dir)
     # one-line self-diagnostic: a script that still runs at interpreter
-    # speed usually means the compiled kernels did not engage
-    print(f"[jit] {os.path.basename(script)}: "
-          f"{code_text.count('for __it')} native loop(s), "
-          f"{code_text.count('__rt.dob(')} interpreter fallback(s)",
-          file=sys.stderr)
+    # speed usually means the compiled kernels did not engage. dob lines
+    # directly inside a guard's ``else:`` are the runtime-probed fallback
+    # branches - they are never executed when the probe succeeds, so they
+    # are reported separately from unconditional interpreter fallbacks.
+    code_lines = code_text.splitlines()
+    guarded = sum(1 for i, ln in enumerate(code_lines)
+                  if "__rt.dob(" in ln
+                  and i > 0 and code_lines[i - 1].strip() == "else:")
+    real_dob = code_text.count("__rt.dob(") - guarded
+    diag = (f"[jit] {os.path.basename(script)}: "
+            f"{code_text.count('for __it')} native loop(s)")
+    if guarded:
+        diag += f", {real_dob} interpreter fallback(s), " \
+                f"{guarded} guarded fallback branch(es)"
+    else:
+        diag += f", {real_dob} interpreter fallback(s)"
+    print(diag, file=sys.stderr)
     code = compile(code_text, script + " (jit)", "exec")
     env = {"__builtins__": builtins, "__rt": _rt}
     exec(code, env)
