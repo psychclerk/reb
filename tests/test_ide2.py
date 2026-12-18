@@ -139,11 +139,21 @@ def test_rebgui_start_styling_is_version_adaptive():
     # StartStyling(); a direct two-arg call raised
     # TypeError on every SCN_STYLENEEDED event in the field.
     # Styling must go through _editor_start_styling.
+    import ast
     import pathlib
-    src = (pathlib.Path(__file__).resolve().parents[1] / "reb_gui.py") \
-        .read_text(encoding="utf-8")
-    assert ".StartStyling(start, 0xFF)" not in src
-    assert "_editor_start_styling" in src
+    path = pathlib.Path(__file__).resolve().parents[1] / "reb_gui.py"
+    src = path.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    segs = {fn.name: ast.get_source_segment(src, fn)
+            for fn in tree.body
+            if isinstance(fn, ast.FunctionDef)
+            and fn.name in ("_editor_reb_style", "_editor_start_styling")}
+    assert set(segs) == {"_editor_reb_style", "_editor_start_styling"}
+    # the style handler itself must not call StartStyling directly
+    assert "StartStyling" not in segs["_editor_reb_style"]
+    # the helper tries the legacy two-arg form, then the modern one
+    assert "StartStyling(start, 0xFF)" in segs["_editor_start_styling"]
+    assert "e.StartStyling(start)" in segs["_editor_start_styling"]
 
 
 def test_rebgui_binds_stc_events_via_event_binders():
