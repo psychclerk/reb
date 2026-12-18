@@ -81,7 +81,10 @@ def ev(ctx, v):
 def call(ctx, name, args, line=0):
     """Call a word with pre-compiled argument values (static arity)."""
     value = ctx.get(name, line)
-    if isinstance(value, (Native, RebolFunction)):
+    if isinstance(value, Native):
+        # fast path: skip call_value's re-dispatch on the hot loop route
+        return value.fn(ctx, args)
+    if isinstance(value, RebolFunction):
         return ctx.eval_ref.call_value(value, args, ctx)
     try:
         return value(*args)

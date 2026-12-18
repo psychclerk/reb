@@ -259,3 +259,59 @@ print last lst
     expected = _run_interpreted(script)
     got = _run_jit(tmp_path, script)
     assert got == expected
+
+
+def test_jit_block_literals_hoisted(tmp_path):
+    from reb.compiler import compile_script
+    script = '''Rebol []
+n: 3
+msg: ""
+loop n [
+    msg: rejoin ["v: " n " !"]
+]
+print msg
+'''
+    code, _ = compile_script(script)
+    # the rejoin block literal must be a module-level constant, not a
+    # per-iteration __rt.BL(...) inside the loop body
+    assert "__k1 = __rt.BL(" in code
+    loop_line = [ln for ln in code.splitlines() if "__rt.call(__ctx, 'rejoin'" in ln][0]
+    assert "__rt.BL(" not in loop_line
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+
+
+def test_jit_literal_arithmetic_folds(tmp_path):
+    from reb.compiler import compile_script
+    script = '''Rebol []
+res: 0
+loop 4 [
+    res: 2 ** 8
+]
+total: 1 + 2 * 3
+print res
+print total
+'''
+    code, _ = compile_script(script)
+    assert "__rt.s(__ctx, 'res', 256)" in code
+    assert "__rt.op" not in code
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
+
+
+def test_jit_refined_native_path_call_compiles(tmp_path):
+    from reb.compiler import compile_script
+    script = '''Rebol []
+v: switch/default 5 [1 "one" 5 "five"] "other"
+w: switch/default 9 [1 "one"] "fallback"
+print v
+print w
+'''
+    code, _ = compile_script(script)
+    assert "__rt.call(__ctx, 'switch/default', [5," in code
+    assert "__rt.dob" not in code
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected

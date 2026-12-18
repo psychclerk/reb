@@ -9,7 +9,14 @@ runtime through reb.jitrt:
   ``while``) becomes real Python control flow,
 - ``name: func [spec] [body]`` becomes a Python closure,
 - natives with static arity (print, rejoin, append, import, view, ...)
-  become ``__rt.call(ctx, name, [...])``.
+  become ``__rt.call(ctx, name, [...])``,
+- block literals and paths are hoisted to module-level constants
+  (``__kN``) so loop bodies do not rebuild them per iteration - this
+  also matches the interpreter, where a literal block evaluates to the
+  same object every time,
+- literal-operator-literal arithmetic is folded at compile time,
+- refined-native paths whose full name is a known native (e.g.
+  ``switch/default x cases default``) compile as static-arity calls.
 
 Script-defined function calls whose definition was seen earlier
 compile with their static arity (name: func [spec] [...] records the
@@ -31,6 +38,7 @@ import builtins
 import hashlib
 import importlib.util
 import os
+import re
 import sys
 
 from . import jitrt as _rt
@@ -42,7 +50,10 @@ from .values import (
     SetWord, Word,
 )
 
-JIT_VERSION = 3  # v3: user calls + word args compile (fcall/wexpr)
+JIT_VERSION = 4  # v4: literal hoisting, constant folding, path native calls
+
+_NUM_RE = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+_INF = float("inf")
 
 
 class _Unsupported(Exception):
@@ -67,6 +78,9 @@ class Compiler:
         # interpreter. A word reassigned to a different arity after the
         # call site is compiled is not supported (documented limit).
         self.func_defs = {}
+        # hoisted literal constants (block literals, paths), emitted at
+        # module level so loops do not rebuild them per iteration
+        self.consts = []
 
     # ---------- program ----------
 
@@ -74,9 +88,14 @@ class Compiler:
         lines = []
         self.compile_block_into(lines, list(body), "    ", in_func=False,
                                 in_loop=False, track_last=False)
-        src = ["def __jit(__ctx):"]
+        src = self.consts + ["def __jit(__ctx):"]
         src.extend(lines if lines else ["    pass"])
         return "\n".join(src) + "\n"
+
+    def _const(self, expr):
+        name = f"__k{len(self.consts) + 1}"
+        self.consts.append(f"{name} = {expr}")
+        return name
 
     # ---------- statements ----------
 
@@ -407,12 +426,37 @@ class Compiler:
         while i < len(items):
             v = items[i]
             if type(v) is Word and v.name in self.operators:
+                opname = v.name
                 rhs, i = self.compile_operand(items, i + 1, in_func, in_loop,
                                               in_arg=in_arg)
-                code = f"__rt.op({v.name!r}, {code}, {rhs})"
+                folded = self._fold(opname, code, rhs)
+                code = folded if folded is not None \
+                    else f"__rt.op({opname!r}, {code}, {rhs})"
             else:
                 break
         return code, i
+
+    def _fold(self, opname, a, b):
+        """Fold literal-operator-literal arithmetic at compile time.
+
+        Only plain int/float literals fold (never bools/words/runtime
+        values); operators that raise or produce non-numbers are left
+        for the runtime."""
+        ma = _NUM_RE.match(a)
+        mb = _NUM_RE.match(b)
+        if ma is None or mb is None:
+            return None
+        va = int(a) if re.fullmatch(r"[+-]?\d+", a) else float(a)
+        vb = int(b) if re.fullmatch(r"[+-]?\d+", b) else float(b)
+        try:
+            r = _OPERATORS[opname](va, vb)
+        except Exception:
+            return None
+        if isinstance(r, bool) or not isinstance(r, (int, float)):
+            return None
+        if isinstance(r, float) and (r != r or r in (_INF, -_INF)):
+            return None
+        return repr(r)
 
     def _consumable_after(self, items, i):
         """Could the item at i be consumed as a call argument? Conservative:
@@ -476,9 +520,30 @@ class Compiler:
                 raise _Unsupported()
             return f"__rt.wexpr(__ctx, {name!r})", i + 1
         if t is Path:
+            segs = v.segments
+            if len(segs) > 1 and all(type(s) is Word for s in segs):
+                full = "/".join(s.name for s in segs)
+                whole = self.natives.get(full)
+                if whole is not None:
+                    # refined native with a known static arity (e.g.
+                    # switch/default) compiles like a plain native call
+                    args = []
+                    j = i + 1
+                    for idx in range(whole.arity):
+                        if j >= len(items):
+                            raise _Unsupported()
+                        if idx in whole.literal:
+                            args.append(self.lit(items[j]))
+                            j += 1
+                        else:
+                            acode, j = self.compile_expr(
+                                items, j, in_func, in_loop, in_arg=True)
+                            args.append(acode)
+                    return (f"__rt.call(__ctx, {full!r}, "
+                            f"[{', '.join(args)}])"), j
             if self._consumable_after(items, i + 1):
                 raise _Unsupported()
-            return f"__rt.pexpr(__ctx, {self.lit(v)})", i + 1
+            return f"__rt.pexpr(__ctx, {self._const(self.lit(v))})", i + 1
         if t is GetWord:
             return f"__rt.g(__ctx, {v.name!r})", i + 1
         if t is LitWord:
@@ -491,7 +556,10 @@ class Compiler:
         if t is SetPath:
             raise _Unsupported()
         if t is Block:
-            return self.lit(v), i + 1
+            # hoist: the interpreter evaluates a literal block to the same
+            # object every time, so a module constant matches semantics
+            # while avoiding per-iteration Block/Word construction
+            return self._const(self.lit(v)), i + 1
         if isinstance(v, bool):
             return repr(v), i + 1
         if isinstance(v, (int, float, str)):
