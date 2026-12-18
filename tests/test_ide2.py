@@ -134,6 +134,16 @@ def test_ide2_editors_light_theme_courier(ide2_ctx, fake_gui):
         assert w["args"][4] == 12, w["args"]
 
 
+def test_rebgui_binds_stc_events_via_event_binders():
+    # Bind() needs the EVT_STC_* PyEventBinder; the wxEVT_STC_* name is
+    # a raw event-type int on some wx builds and its Bind raised
+    # AssertionError, crashing every editor creation in reb mode
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "reb_gui.py") \
+        .read_text(encoding="utf-8")
+    assert ".Bind(stc.wxEVT_STC_" not in src
+
+
 def test_rebgui_window_event_handlers_call_skip():
     # a bound EVT_SIZE handler that never calls evt.Skip() swallows the
     # default handler, and the default handler is what re-layouts the

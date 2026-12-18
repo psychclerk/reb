@@ -6206,9 +6206,20 @@ def editor(parent, text="", theme="light", language="pylua",
         # ';' comments, '{...}' brace strings or 1280x820 pairs, so
         # reb mode is styled by our own tokenizer via the container
         # lexer (style bytes reuse the themed STC_P_* indices)
-        e.SetLexer(stc.STC_LEX_CONTAINER)
-        e.Bind(stc.wxEVT_STC_STYLENEEDED,
-               lambda evt, _e=e: _editor_reb_style(_e, evt))
+        # Bind() needs the EVT_STC_* PyEventBinder; the wxEVT_STC_*
+        # name is a raw event-type int on some wx builds and its
+        # Bind raised AssertionError (the editor call then failed)
+        style_evt = getattr(stc, "EVT_STC_STYLENEEDED", None)
+        if style_evt is not None:
+            try:
+                e.SetLexer(stc.STC_LEX_CONTAINER)
+                e.Bind(style_evt,
+                       lambda evt, _e=e: _editor_reb_style(_e, evt))
+            except Exception:
+                # no container styling possible: fall back to the
+                # Python lexer, whose keyword sets were already loaded
+                e.SetLexer(stc.STC_LEX_PYTHON)
+                _log.exception("reb container lexer unavailable")
 
     # Track extra keywords ourselves — Scintilla has no GetKeyWords.
     e._sc_extra_words = set()
