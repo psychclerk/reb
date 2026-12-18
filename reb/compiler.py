@@ -844,6 +844,12 @@ def run_jit(path):
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
     precompile_pylua_imports(body, script_dir)
+    # one-line self-diagnostic: a script that still runs at interpreter
+    # speed usually means the compiled kernels did not engage
+    print(f"[jit] {os.path.basename(script)}: "
+          f"{code_text.count('for __it')} native loop(s), "
+          f"{code_text.count('__rt.dob(')} interpreter fallback(s)",
+          file=sys.stderr)
     code = compile(code_text, script + " (jit)", "exec")
     env = {"__builtins__": builtins, "__rt": _rt}
     exec(code, env)
