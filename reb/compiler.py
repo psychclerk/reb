@@ -35,7 +35,7 @@ from .values import (
     SetWord, Word,
 )
 
-JIT_VERSION = 1
+JIT_VERSION = 2  # v2: word counts/series before loop bodies compile
 
 
 class _Unsupported(Exception):
@@ -207,6 +207,20 @@ class Compiler:
 
     # ---------- control flow ----------
 
+    def _word_before_body_block(self, items, i):
+        """A bare word directly followed by the loop's body block.
+
+        The generic expression compiler cannot know that the block is
+        the loop body rather than a call argument, so `loop n [...]`
+        raised _Unsupported and no loop with a word count ever compiled
+        -- every such loop ran through the interpreter via __rt.dob.
+        wexpr keeps eval_word's zero-arity-callable semantics for the
+        count/series word."""
+        if type(items[i]) is Word and items[i].name not in self.operators \
+                and i + 1 < len(items) and type(items[i + 1]) is Block:
+            return f"__rt.wexpr(__ctx, {items[i].name!r})", i + 1
+        raise _Unsupported()
+
     def _body_lines(self, body, pad, in_func, in_loop, track_last):
         inner = []
         self.compile_block_into(inner, list(body), pad, in_func, in_loop,
@@ -266,7 +280,10 @@ class Compiler:
         w = items[i + 1]
         if type(w) is not Word or w.name in self.operators:
             raise _Unsupported()
-        series, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        try:
+            series, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        except _Unsupported:
+            series, j = self._word_before_body_block(items, i + 2)
         if j >= len(items):
             raise _Unsupported()
         body = items[j]
@@ -293,7 +310,10 @@ class Compiler:
         w = items[i + 1]
         if type(w) is not Word or w.name in self.operators:
             raise _Unsupported()
-        count, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        try:
+            count, j = self.compile_expr(items, i + 2, in_func, in_loop)
+        except _Unsupported:
+            count, j = self._word_before_body_block(items, i + 2)
         if j >= len(items):
             raise _Unsupported()
         body = items[j]
@@ -317,7 +337,10 @@ class Compiler:
                      track_last):
         if i + 2 >= len(items):
             raise _Unsupported()
-        count, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        try:
+            count, j = self.compile_expr(items, i + 1, in_func, in_loop)
+        except _Unsupported:
+            count, j = self._word_before_body_block(items, i + 1)
         if j >= len(items):
             raise _Unsupported()
         body = items[j]

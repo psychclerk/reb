@@ -175,3 +175,40 @@ def test_jit_cli_matches_interpreted_output(tmp_path):
         cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert jitted.stdout == plain.stdout
     assert jitted.returncode == plain.returncode == 0
+
+
+def test_jit_word_count_loops_compile_to_python_loops():
+    from reb.compiler import compile_script
+    code, _ = compile_script('Rebol []\nn: 5\nloop n []\n')
+    assert "for __it" in code and "__rt.dob" not in code
+    code, _ = compile_script(
+        'Rebol []\nr: 0\nrepeat idx 10 [r: r + idx]\n')
+    assert "range(1, int(" in code and "__rt.dob" not in code
+    code, _ = compile_script(
+        'Rebol []\nr: 0\nforeach t r [print t]\n')
+    assert "for __it" in code and "__rt.dob" not in code
+
+
+def test_jit_word_count_loops_match_interpreted(tmp_path):
+    script = '''Rebol []
+n: 4
+acc: 0
+loop n [
+    acc: acc + 1
+]
+repeat idx n [
+    acc: acc + idx * 10
+]
+names: copy []
+append names "a"
+append names "b"
+seen: 0
+foreach nm names [
+    seen: seen + 1
+]
+print acc
+print seen
+'''
+    expected = _run_interpreted(script)
+    got = _run_jit(tmp_path, script)
+    assert got == expected
