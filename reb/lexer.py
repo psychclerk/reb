@@ -74,7 +74,7 @@ def _lex_paren(src, i, line):
     return paren, i + 1, line
 
 
-_ESCAPES = {"^/": "\n", "^-": "\t", "^^": "^", '^"': '"', "^(tab)": "\t"}
+_ESCAPES = {"^/": "\n", "^-": "\t", "^t": "\t", "^^": "^", '^"': '"', "^(tab)": "\t"}
 
 
 def _lex_string(src, i, line):

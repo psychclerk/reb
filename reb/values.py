@@ -185,6 +185,9 @@ def truthy(value):
 
 def form_value(value):
     """Human-readable rendering (print)."""
+    # str first: join/select/print paths hit this constantly in hot loops
+    if type(value) is str:
+        return value
     if value is NONE:
         return "none"
     if value is True:

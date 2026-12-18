@@ -218,3 +218,9 @@ def test_set_path_index_tail(ctx):
 def test_set_path_rejected_as_value(ctx):
     with pytest.raises(RebolError):
         do(ctx, "x: 1\ny: x/1:\n")
+
+
+def test_caret_tab_escape():
+    from reb.lexer import lex
+    toks = lex('"a^tb"')
+    assert any(v == "a\tb" for v in toks)

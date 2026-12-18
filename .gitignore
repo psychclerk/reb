@@ -4,3 +4,4 @@ __pycache__/
 *.pylua
 *.jit.py
 *.db
+.reb_ide_recent

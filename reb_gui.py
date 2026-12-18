@@ -1195,23 +1195,34 @@ def window_request_user_attention(win):
 
 def window_on_activate(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_ACTIVATE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetActive())
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetActive())
+            # without Skip() the default handler never runs and
+            # normal activation processing breaks
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_ACTIVATE, h)
 
 
 def window_on_resize(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_SIZE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetSize().width, evt.GetSize().height)
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetSize().width, evt.GetSize().height)
+            # Skip() lets the default EVT_SIZE handler run, which is
+            # what re-layouts the sizers/splitters on resize; without
+            # it a bound on-resize callback freezes the whole layout
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_SIZE, h)
 
 
 def window_on_move(win, callback):
     if _is_alive(win) and callable(callback):
-        _safe(win.Bind, wx.EVT_MOVE,
-              lambda evt, _w=win, _cb=callback: _safe_callback(_cb, _w, evt.GetPosition().x, evt.GetPosition().y)
-              if _is_alive(_w) else None)
+        def h(evt, _w=win, _cb=callback):
+            if _is_alive(_w):
+                _safe_callback(_cb, _w, evt.GetPosition().x, evt.GetPosition().y)
+            evt.Skip()
+        _safe(win.Bind, wx.EVT_MOVE, h)
 
 
 def window_on_key(win, callback):
@@ -3292,10 +3303,19 @@ def _append_row(lv, values):
 
 
 def table_rows(tbl, rows):
-    if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and isinstance(rows, list):
-        tbl.DeleteAllItems()
-        for row in rows:
-            _append_row(tbl, _row_to_list(row))
+    if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and isinstance(rows, (list, tuple)):
+        try:
+            tbl.Freeze()
+            tbl.DeleteAllItems()
+            for row in rows:
+                _append_row(tbl, _row_to_list(row))
+        except RuntimeError:
+            pass
+        finally:
+            try:
+                tbl.Thaw()
+            except RuntimeError:
+                pass
 
 
 def table_add_row(tbl, row):
@@ -3432,6 +3452,10 @@ def table_on_select(tbl, callback):
     if _is_alive(tbl) and isinstance(tbl, wx.ListCtrl) and callable(callback):
         _safe(tbl.Bind, wx.EVT_LIST_ITEM_SELECTED,
               lambda evt, _lv=tbl, _cb=callback: _safe_callback(_cb, _lv, evt.GetIndex())
+              if _is_alive(_lv) else None)
+        # clear events: report -1 so consumers drop their stale row index
+        _safe(tbl.Bind, wx.EVT_LIST_ITEM_DESELECTED,
+              lambda evt, _lv=tbl, _cb=callback: _safe_callback(_cb, _lv, -1)
               if _is_alive(_lv) else None)
 
 
@@ -5879,6 +5903,115 @@ _PYLUA_BUILTINS = [
 ]
 
 # Built-in functions (uppercase BASIC dialect)
+_REB_HELPER = None
+_REB_HELPER_TRIED = False
+
+
+def _reb_words():
+    """(keywords, builtins) from reb_idehelper, or (None, None)."""
+    global _REB_HELPER, _REB_HELPER_TRIED
+    if not _REB_HELPER_TRIED:
+        _REB_HELPER_TRIED = True
+        try:
+            import reb_idehelper as _helper
+            _REB_HELPER = _helper
+        except Exception:
+            _REB_HELPER = None
+    if _REB_HELPER is None:
+        return None, None
+    # read through the module-level ref: the local '_helper' only
+    # exists on the first call, so editors created later lost all
+    # keyword highlighting (NameError swallowed by editor's
+    # except-pass and SetKeyWords never ran)
+    return _REB_HELPER.get_rebol_keywords(), _REB_HELPER.get_rebol_builtins()
+
+
+def _editor_is_reb(e):
+    return bool(getattr(e, "_sc_reb_mode", False))
+
+
+def _editor_start_styling(e, start):
+    # wxPython >= 4.2 removed the style-mask parameter from
+    # StartStyling(); older builds require it. Remember per editor
+    # which form works.
+    if getattr(e, "_sc_ss_one_arg", False):
+        e.StartStyling(start)
+        return
+    try:
+        e.StartStyling(start, 0xFF)
+    except TypeError:
+        e._sc_ss_one_arg = True
+        e.StartStyling(start)
+
+
+def _editor_reb_style(e, evt):
+    """Container-lexer styling for reb mode (SCN_STYLENEEDED)."""
+    if getattr(e, "_sc_reb_style_dead", False):
+        return
+    try:
+        end = evt.GetPosition()
+        start = e.GetEndStyled()
+        if start < 0:
+            start = 0
+        if start > end:
+            start = end
+        # EndStyled can sit mid-token; restart at the line boundary
+        start = e.PositionFromLine(e.LineFromPosition(start))
+        text = e.GetTextRange(start, end)
+        if not text:
+            return
+        styles = _REB_HELPER.tokenize_reb(text)
+        _editor_start_styling(e, start)
+        i = 0
+        n = len(styles)
+        while i < n:
+            s = styles[i]
+            j = i + 1
+            while j < n and styles[j] == s:
+                j += 1
+            e.SetStyling(j - i, int(s))
+            i = j
+    except RuntimeError:
+        raise
+    except Exception:
+        # degrade once, quietly: retrying per keystroke only spams
+        # the console; the Python lexer keyword sets are still loaded
+        _log.exception(
+            "reb styling failed; this editor falls back to the Python lexer")
+        e._sc_reb_style_dead = True
+        try:
+            e.SetLexer(stc.STC_LEX_PYTHON)
+            e.Colourise(0, -1)
+        except Exception:
+            pass
+
+
+def _rebuild_keyword_sets(e):
+    """Rebuild Scintilla keyword sets 0 and 1 (optionally + reb words)."""
+    if not _editor_is_alive(e):
+        return
+    reb_kw, reb_bi = (_reb_words() if _editor_is_reb(e) else (None, None))
+    kw0 = (" ".join(_PYLUA_KEYWORDS) + " " + _PYLUA_EXTRA_KEYWORDS
+           + " " + " ".join(_PYLUA_BASIC_KEYWORDS)).strip()
+    if reb_kw:
+        kw0 = (kw0 + " " + reb_kw).strip()
+    base = (" ".join(_PYLUA_CONSTANTS) + " "
+            + " ".join(_PYLUA_BASIC_CONSTANTS) + " "
+            + " ".join(_PYLUA_BUILTINS) + " "
+            + " ".join(_PYLUA_BASIC_BUILTINS))
+    if reb_bi:
+        base = (base + " " + reb_bi).strip()
+    extra = getattr(e, "_sc_extra_words", None)
+    if extra:
+        base = (base + " " + " ".join(sorted(extra))).strip()
+    try:
+        e.SetKeyWords(0, kw0)
+        e.SetKeyWords(1, base)
+        e.Colourise(0, -1)
+    except RuntimeError:
+        pass
+
+
 _PYLUA_BASIC_BUILTINS = [
     "PRINT", "INPUT", "LEN", "TYPE", "ISINSTANCE",
     "INT", "FLOAT", "STRING", "BOOL", "LIST", "DICT",
@@ -6062,8 +6195,8 @@ def _editor_apply_font_inline(e, face, size):
         _log.exception("editor font apply failed")
 
 
-def editor(parent, text="", theme="dark", language="pylua",
-           face="Consolas", size=12):
+def editor(parent, text="", theme="light", language="pylua",
+           face="Courier New", size=12):
     if stc is None:
         return textarea(parent, "editor", text)
 
@@ -6078,10 +6211,40 @@ def editor(parent, text="", theme="dark", language="pylua",
            + " ".join(_PYLUA_BUILTINS) + " "
            + " ".join(_PYLUA_BASIC_BUILTINS)).strip()
     try:
+        if str(language).lower() in ("reb", "rebol", "red"):
+            e._sc_reb_mode = True
+            reb_kw, reb_bi = _reb_words()
+            if reb_kw:
+                kw0 = (kw0 + " " + reb_kw).strip()
+            if reb_bi:
+                kw1 = (kw1 + " " + reb_bi).strip()
         e.SetKeyWords(0, kw0)
         e.SetKeyWords(1, kw1)
     except Exception:
         pass
+
+    if getattr(e, "_sc_reb_mode", False) \
+            and stc is not None \
+            and _REB_HELPER is not None \
+            and hasattr(_REB_HELPER, "tokenize_reb"):
+        # real reb syntax: the Python lexer knows nothing about 
+        # ';' comments, '{...}' brace strings or 1280x820 pairs, so
+        # reb mode is styled by our own tokenizer via the container
+        # lexer (style bytes reuse the themed STC_P_* indices)
+        # Bind() needs the EVT_STC_* PyEventBinder; the wxEVT_STC_*
+        # name is a raw event-type int on some wx builds and its
+        # Bind raised AssertionError (the editor call then failed)
+        style_evt = getattr(stc, "EVT_STC_STYLENEEDED", None)
+        if style_evt is not None:
+            try:
+                e.SetLexer(stc.STC_LEX_CONTAINER)
+                e.Bind(style_evt,
+                       lambda evt, _e=e: _editor_reb_style(_e, evt))
+            except Exception:
+                # no container styling possible: fall back to the
+                # Python lexer, whose keyword sets were already loaded
+                e.SetLexer(stc.STC_LEX_PYTHON)
+                _log.exception("reb container lexer unavailable")
 
     # Track extra keywords ourselves — Scintilla has no GetKeyWords.
     e._sc_extra_words = set()
@@ -6503,6 +6666,10 @@ def _rebuild_keyword_set(e):
             + " ".join(_PYLUA_BASIC_CONSTANTS) + " "
             + " ".join(_PYLUA_BUILTINS) + " "
             + " ".join(_PYLUA_BASIC_BUILTINS))
+    if _editor_is_reb(e):
+        reb_kw, reb_bi = _reb_words()
+        if reb_bi:
+            base = (base + " " + reb_bi).strip()
     if extra:
         base = (base + " " + " ".join(sorted(extra))).strip()
     try:
@@ -6800,8 +6967,11 @@ def editor_on_cursor(e, callback):
 
 
 def editor_set_language(e, lang):
-    """No-op — the built-in Python lexer covers our syntax needs."""
-    pass
+    """Switch editor keyword sets; 'reb'/'rebol' adds the reb vocabulary."""
+    if not _editor_is_alive(e):
+        return
+    e._sc_reb_mode = str(lang).lower() in ("reb", "rebol", "red")
+    _rebuild_keyword_sets(e)
 
 
 # ------------------------------------------------------------------
