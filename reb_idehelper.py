@@ -371,6 +371,153 @@ def get_rebol_highlighting_keywords():
     return get_rebol_keywords() + " " + get_rebol_builtins()
 
 
+# ------------------------------------------------------------------
+# reb dialect tokenizer for the container-lexer highlighter.
+#
+# reb_gui switches editors in reb mode from the Python lexer (which
+# knows nothing about ';' comments, '{...}' brace strings or 1280x820
+# pairs) to STC_LEX_CONTAINER and styles text with tokenize_reb().
+#
+# Style byte values are deliberately aligned with the Scintilla
+# Python-lexer style indices reb_gui already themes (STC_P_*), so the
+# existing theme palettes and fonts apply to reb mode unchanged.
+# ------------------------------------------------------------------
+REB_ST_DEFAULT = 0    # STC_P_DEFAULT
+REB_ST_COMMENT = 1    # STC_P_COMMENTLINE
+REB_ST_NUMBER = 2     # STC_P_NUMBER
+REB_ST_STRING = 3     # STC_P_STRING
+REB_ST_KEYWORD = 5    # STC_P_WORD
+REB_ST_OPERATOR = 10  # STC_P_OPERATOR
+REB_ST_BUILTIN = 14   # STC_P_WORD2
+
+_REB_KEYWORD_SET = None
+_REB_BUILTIN_SET = None
+
+
+def _reb_word_sets():
+    global _REB_KEYWORD_SET, _REB_BUILTIN_SET
+    if _REB_KEYWORD_SET is None:
+        # reb words are case-insensitive
+        _REB_KEYWORD_SET = frozenset(
+            w.lower() for w in REBOL_KEYWORDS)
+        b = set(REBOL_BUILTINS)
+        b.update(REBOL_CONSTANTS)
+        b.update(REBOL_COLORS)
+        try:
+            b.update(runtime_words())
+        except Exception:
+            pass
+        b.difference_update(_REB_KEYWORD_SET)
+        _REB_BUILTIN_SET = frozenset(w.lower() for w in b)
+    return _REB_KEYWORD_SET, _REB_BUILTIN_SET
+
+
+def _reb_word_class(word):
+    """Classify a scanned word (set-words, get-words and paths included)."""
+    kws, bis = _reb_word_sets()
+    core = word.strip(":")
+    head = core.split("/", 1)[0]
+    for cand in (core.lower(), head.lower()):
+        if not cand:
+            continue
+        if cand in kws:
+            return REB_ST_KEYWORD
+        if cand in bis:
+            return REB_ST_BUILTIN
+    return REB_ST_DEFAULT
+
+
+_WORD_START_EXTRA = "_?!'"
+_WORD_CONT_EXTRA = "_?!'.+*/-&|~:"
+
+
+def tokenize_reb(text):
+    """Tokenize reb source into a Scintilla style-byte array.
+
+    Returns a bytearray with one style value per character, ready for
+    SetStyling() runs. Rules: ';' to end of line is a comment; "..."
+    strings honour ^ escapes and cannot span lines; {...} brace strings
+    nest and may span lines; numbers include 1280x820 pairs and
+    215.130.40 color tuples; words are case-insensitive and may carry
+    set/get colons and path slashes.
+    """
+    n = len(text)
+    styles = bytearray(n)  # 0 = default
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == ";":
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            styles[i:j] = bytes([REB_ST_COMMENT]) * (j - i)
+            i = j
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                ch = text[j]
+                if ch == "^" and j + 1 < n:
+                    j += 2
+                elif ch == '"':
+                    j += 1
+                    break
+                elif ch == "\n":
+                    break  # unclosed string: rest of line only
+                else:
+                    j += 1
+            styles[i:j] = bytes([REB_ST_STRING]) * (j - i)
+            i = j
+        elif c == "{":
+            depth = 1
+            j = i + 1
+            while j < n:
+                ch = text[j]
+                if ch == "^" and j + 1 < n:
+                    j += 2
+                elif ch == "{":
+                    depth += 1
+                    j += 1
+                elif ch == "}":
+                    depth -= 1
+                    j += 1
+                    if depth == 0:
+                        break
+                else:
+                    j += 1
+            styles[i:j] = bytes([REB_ST_STRING]) * (j - i)
+            i = j
+        elif c.isdigit():
+            j = i + 1
+            while j < n:
+                ch = text[j]
+                if ch.isdigit():
+                    j += 1
+                elif ch in "xX." and j + 1 < n and text[j + 1].isdigit():
+                    j += 2
+                else:
+                    break
+            styles[i:j] = bytes([REB_ST_NUMBER]) * (j - i)
+            i = j
+        elif c.isalpha() or c in _WORD_START_EXTRA or (
+                c == ":" and i + 1 < n
+                and (text[i + 1].isalnum() or text[i + 1] in _WORD_START_EXTRA)):
+            j = i + 1
+            while j < n and (text[j].isalnum()
+                             or text[j] in _WORD_CONT_EXTRA):
+                j += 1
+            styles[i:j] = bytes([_reb_word_class(text[i:j])]) * (j - i)
+            i = j
+        elif c in "+-*/=<>":
+            j = i + 1
+            while j < n and text[j] in "+-*/=<>":
+                j += 1
+            styles[i:j] = bytes([REB_ST_OPERATOR]) * (j - i)
+            i = j
+        else:
+            i += 1
+    return styles
+
+
 def reb_symbols(source):
     """User-defined reb symbols: top-level and nested set-words."""
     names = set()

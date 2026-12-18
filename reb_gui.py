@@ -5930,6 +5930,37 @@ def _editor_is_reb(e):
     return bool(getattr(e, "_sc_reb_mode", False))
 
 
+def _editor_reb_style(e, evt):
+    """Container-lexer styling for reb mode (SCN_STYLENEEDED)."""
+    try:
+        end = evt.GetPosition()
+        start = e.GetEndStyled()
+        if start < 0:
+            start = 0
+        if start > end:
+            start = end
+        # EndStyled can sit mid-token; restart at the line boundary
+        start = e.PositionFromLine(e.LineFromPosition(start))
+        text = e.GetTextRange(start, end)
+        if not text:
+            return
+        styles = _REB_HELPER.tokenize_reb(text)
+        e.StartStyling(start, 0xFF)
+        i = 0
+        n = len(styles)
+        while i < n:
+            s = styles[i]
+            j = i + 1
+            while j < n and styles[j] == s:
+                j += 1
+            e.SetStyling(j - i, int(s))
+            i = j
+    except RuntimeError:
+        raise
+    except Exception:
+        _log.exception("reb styling failed")
+
+
 def _rebuild_keyword_sets(e):
     """Rebuild Scintilla keyword sets 0 and 1 (optionally + reb words)."""
     if not _editor_is_alive(e):
@@ -6166,6 +6197,18 @@ def editor(parent, text="", theme="light", language="pylua",
         e.SetKeyWords(1, kw1)
     except Exception:
         pass
+
+    if getattr(e, "_sc_reb_mode", False) \
+            and stc is not None \
+            and _REB_HELPER is not None \
+            and hasattr(_REB_HELPER, "tokenize_reb"):
+        # real reb syntax: the Python lexer knows nothing about 
+        # ';' comments, '{...}' brace strings or 1280x820 pairs, so
+        # reb mode is styled by our own tokenizer via the container
+        # lexer (style bytes reuse the themed STC_P_* indices)
+        e.SetLexer(stc.STC_LEX_CONTAINER)
+        e.Bind(stc.wxEVT_STC_STYLENEEDED,
+               lambda evt, _e=e: _editor_reb_style(_e, evt))
 
     # Track extra keywords ourselves — Scintilla has no GetKeyWords.
     e._sc_extra_words = set()
